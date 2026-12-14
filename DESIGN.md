@@ -76,8 +76,8 @@ credentials, filter and stream list. There is one copy of those controls
 (`#cardbody`), moved into the open card, so the virtual list code serves every
 server; each source keeps its own filter text, scroll position and opened
 stations. The card open, by its place in the list (0 for none), is kept in
-localStorage (`rtstreamviewer.open:` and the path) for the next visit, apart from
-the view so a link doesn't carry it; the first card opens when that place is
+sessionStorage (`rtstreamviewer.open:` and the path) for a reload of the tab,
+apart from the view so a link doesn't carry it; the first card opens when that place is
 gone. Selections are per source; **View** at the panel's foot applies them
 all. A server added starts as a card asking for an address, with the page's own
 server and the well-known ones offered.
@@ -112,8 +112,10 @@ server and the well-known ones offered.
 
 The options are written as URL parameters (`viewParams`), but the address bar does
 not hold them. When the page opens it reads the URL's parameters if it has any,
-otherwise the view kept in localStorage from the last visit (`rtstreamviewer.view:`
-followed by the page's path, so two copies of the viewer on one origin keep apart).
+otherwise the view kept in sessionStorage from the last load in this tab
+(`rtstreamviewer.view:` followed by the page's path, so two copies of the viewer on
+one origin keep apart). It is kept per tab so tabs showing different views don't
+overwrite each other; a new tab starts from the defaults, or from its link.
 Then it removes the query from the address bar. A link replaces the kept view
 rather than being merged with it: a link holds what differs from the defaults, so
 merging it with the recipient's own changes would show a view other than the

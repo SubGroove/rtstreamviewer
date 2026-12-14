@@ -33,9 +33,10 @@
 // `phases = true`, which the URL overrides one parameter at a time (the
 // servers after the first as a group).  The parameters are read when the
 // page opens and then removed from the address bar: the view is kept in
-// localStorage, as URL parameters again, for the next visit, and Copy link
-// in the settings makes a link that carries it.  The theme is a preference
-// of the browser, kept in localStorage apart from the view.
+// sessionStorage, as URL parameters again, for reloads of this tab (each tab
+// keeps its own, so tabs don't overwrite each other), and Copy link in the
+// settings makes a link that carries it.  The theme is a preference of the
+// browser, kept in localStorage apart from the view and shared by tabs.
 //
 // This file is part of rtstreamviewer.
 //
@@ -75,7 +76,7 @@ import { defaultParams, parseToml } from "./lib/defaults.js";
 const MANY_STREAMS = 500; // above this, a word about memory and setup
 const IDLE_SECONDS = 600; // also stated in the "Hide idle" tooltip in index.html
 const THEME_KEY = "rtstreamviewer.theme"; // localStorage, also read by index.html
-/// The view, as URL parameters that differ from the defaults (localStorage),
+/// The view, as URL parameters that differ from the defaults (sessionStorage),
 /// one for each path the page is served at
 const VIEW_KEY = `rtstreamviewer.view:${location.pathname}`;
 /// The card open in the Data sources panel, by its place in the list (1 the
@@ -160,15 +161,15 @@ const idOf = (key) => splitKey(key).id;
 
 /// The parameters the page opens with: the URL's when it has any (a link
 /// is a whole view, set over the defaults, so it replaces the one kept),
-/// else the view kept from the last visit.  The URL is then cleaned: the
-/// view is kept in the browser, and a link to it is made on request.
+/// else the view kept from the last load in this tab.  The URL is then
+/// cleaned: the view is kept in the tab, and a link to it is made on request.
 const params = new URLSearchParams(location.search.length > 1 ? location.search : storedView());
 if (location.search) history.replaceState(null, "", location.pathname + location.hash);
 
-/// The view kept from the last visit, as URL parameters; "" for none
+/// The view kept from the last load in this tab, as URL parameters; "" for none
 function storedView() {
   try {
-    return localStorage.getItem(VIEW_KEY) || "";
+    return sessionStorage.getItem(VIEW_KEY) || "";
   } catch (_) {
     return ""; // storage refused (private mode)
   }
@@ -484,12 +485,12 @@ function fillFilters(select, id) {
   select.value = spec?.id || "";
 }
 
-/// Keep the view in the browser, for the next visit
+/// Keep the view in this tab, for a reload
 function saveView() {
   const q = viewParams().toString();
   try {
-    if (q) localStorage.setItem(VIEW_KEY, q);
-    else localStorage.removeItem(VIEW_KEY);
+    if (q) sessionStorage.setItem(VIEW_KEY, q);
+    else sessionStorage.removeItem(VIEW_KEY);
   } catch (_) {
     // storage refused (private mode, full): the view lasts for this page
   }
@@ -1035,19 +1036,19 @@ function openCard(id) {
   saveOpenCard();
 }
 
-/// Keep the open card for the next visit
+/// Keep the open card in this tab, for a reload
 function saveOpenCard() {
   try {
-    localStorage.setItem(OPEN_KEY, String(state.sources.findIndex((s) => s.id === state.open) + 1));
+    sessionStorage.setItem(OPEN_KEY, String(state.sources.findIndex((s) => s.id === state.open) + 1));
   } catch (_) {}
 }
 
-/// The card open at the last visit: its id, the first card's when that one
-/// is gone, or 0 when they were all closed
+/// The card open at the last load in this tab: its id, the first card's
+/// when that one is gone, or 0 when they were all closed
 function savedOpenCard() {
   let n = null;
   try {
-    n = localStorage.getItem(OPEN_KEY);
+    n = sessionStorage.getItem(OPEN_KEY);
   } catch (_) {}
   if (n === "0") return 0;
   return (state.sources[Number(n) - 1] || state.sources[0]).id;
@@ -3198,7 +3199,7 @@ function init() {
   $("copylink").onclick = copyLink;
   $("resetview").onclick = () => {
     try {
-      localStorage.removeItem(VIEW_KEY);
+      sessionStorage.removeItem(VIEW_KEY);
     } catch (_) {
       // nothing was kept
     }
