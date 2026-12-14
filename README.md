@@ -113,8 +113,8 @@ browser tab and the header, or `icon = ""` for no icon in the header.
 The page reads the plain part of TOML (comments, `key = value`, strings, numbers,
 booleans and arrays, which may span lines). Anything else, such as a table header, is
 reported with its line number in the page and the console, and the file is then not
-used. A page's own URL overrides the defaults one parameter at a time. The browser
-keeps the changes made to the view, also over the defaults, so a change to
+used. A page's own URL overrides the defaults one parameter at a time. Each tab
+keeps the changes made to its view, also over the defaults, so a change to
 `defaults.toml` still shows for what was never changed; **Reset view** in the settings
 goes back to the defaults. To select every
 stream, labeled copies included, use `streams = ["*", "*:*"]` (a wildcard does not
@@ -256,7 +256,7 @@ or a press outside it closes it. These change at once, without reconnecting.
 - **Help and documentation**, near the bottom (or the `?` key), opens a description of
   every feature, section by section, with a list of the keys. Esc, **✕** or a press
   outside it closes it.
-- **Reset view**, at the bottom, forgets the changes the browser kept and starts again
+- **Reset view**, at the bottom, forgets the changes this tab kept and starts again
   from the [defaults](#defaults).
 
 ### Spectrograms
@@ -350,9 +350,10 @@ at a time and scrolls for more, and it disappears when no mark is in view.
 ## URL parameters
 
 URL parameters set up the view when the page opens, and are then removed from the
-address bar. The browser keeps the view from then on, so a reload brings it back. To
-bookmark or share a view, use **Copy link** in the settings, which makes a link with
-these parameters. A link with parameters replaces the view the browser kept.
+address bar. The tab keeps the view from then on, so a reload brings it back; each
+tab keeps its own, and a new tab starts from the [defaults](#defaults). To bookmark or
+share a view, use **Copy link** in the settings, which makes a link with these
+parameters. A link with parameters replaces the view the tab kept.
 
 ```text
 ?server=wss://host/seedlink&streams=IU_ANMO_00_B_H_Z,II_PFO_00_B_H_Z&depth=PT10M

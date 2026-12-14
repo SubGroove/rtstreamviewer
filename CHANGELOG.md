@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Each browser tab keeps its own view, so tabs showing different views no longer
+  overwrite each other; a reload brings a tab's view back, and a new tab starts from
+  the defaults or its link. The theme is still shared by all tabs. A view kept by an
+  earlier version is not carried over.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added
