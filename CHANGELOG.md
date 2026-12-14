@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Where a filter starts again (a stream's first data, after a gap), traces are drawn
   faded for as long as the filter rings, about two periods of its lowest corner, and
-  the readout notes "settling".
+  the readout notes "filter settling".
 
 ### Changed
 

@@ -1241,7 +1241,7 @@ export class Plot {
         const notes = [];
         if (this.filter && !tr.unfiltered) {
           const settling = tr.data.transients().some(([z0, z1]) => s.t >= z0 && s.t < z1);
-          notes.push(settling ? "filtered, settling" : "filtered");
+          notes.push(settling ? "filter settling" : "filtered");
         }
         if (tr.off) notes.push(this.detrend ? "detrended" : "demeaned");
         const note = notes.length ? ` (${notes.join(", ")})` : "";

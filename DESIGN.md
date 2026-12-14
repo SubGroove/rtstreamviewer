@@ -472,7 +472,7 @@ A **Filter** in the traces' bar, another in the helicorders' (`filter` and
   filters every chunk again from the recorded samples. A chunk where the run
   starts again is marked `fresh`; for `settleMs` from its first sample the
   trace is drawn faded (`transients`, `strokeDimmed` in `plot.js`), and the
-  readout says "settling". A fresh start trimmed off the front is remembered
+  readout says "filter settling". A fresh start trimmed off the front is remembered
   while its time still reaches the chunks kept. Spectrograms are fed the
   recorded samples, so they show what the filter takes away.
 - **Helicorders** keep no samples, so `HeliData` filters as it takes records,
