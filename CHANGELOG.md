@@ -8,12 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Where a filter starts again (a stream's first data, after a gap), traces are drawn
+  faded for as long as the filter rings, about two periods of its lowest corner, and
+  the readout notes "settling".
+
 ### Changed
 
 - Each browser tab keeps its own view, so tabs showing different views no longer
   overwrite each other; a reload brings a tab's view back, and a new tab starts from
   the defaults or its link. The theme is still shared by all tabs. A view kept by an
   earlier version is not carried over.
+- A helicorder's history now joins its live data without a filter transient
+  where they meet: the live data's first stretch is filtered again once the
+  history before it arrives. A span or line length change no longer starts the
+  filter again either.
 
 ## [0.2.0] - 2026-12-13
 

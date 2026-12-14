@@ -458,7 +458,10 @@ A **Filter** in the traces' bar, another in the helicorders' (`filter` and
   in the steady state for its first sample, as if that value had been held
   forever (scipy's `lfilter_zi`), so a high-pass does not ring from the
   stream's offset; data that is far from constant there still shows a short
-  transient.
+  transient, about two periods of the lowest corner (`settleMs`). Warming the
+  filter on a mirror image of the record's first samples (as `filtfilt`
+  pads) was tried and dropped: it removes the transient of a trend, but on
+  broadband noise it rang 1.1 to 1.6 times as much as the steady start.
 - **Traces.** The samples as recorded stay in `TraceData`; with a filter each
   chunk also holds its filtered copy and the filter's state at its end, and the
   envelope, raw points and readout are of the filtered copy. A record goes on
@@ -466,12 +469,24 @@ A **Filter** in the traces' bar, another in the helicorders' (`filter` and
   after it (history filling in under live data, after a longer Time range or a
   reselect) changes their filtered values: they are filtered again from it on
   and the whole envelope rebuilt, about once per gap closed. A filter change
-  filters every chunk again from the recorded samples. Spectrograms are fed the
+  filters every chunk again from the recorded samples. A chunk where the run
+  starts again is marked `fresh`; for `settleMs` from its first sample the
+  trace is drawn faded (`transients`, `strokeDimmed` in `plot.js`), and the
+  readout says "settling". A fresh start trimmed off the front is remembered
+  while its time still reaches the chunks kept. Spectrograms are fed the
   recorded samples, so they show what the filter takes away.
 - **Helicorders** keep no samples, so `HeliData` filters as it takes records,
   with one run for live records (and the traces' samples it starts from) and
-  one for history, each going on across records. The two meet at the split with
-  a fresh start, a small transient. A new filter cannot be applied to an
+  one for history, each going on across records. The live run's start would
+  ring where history meets it, so its first two `settleMs` are kept as
+  recorded (the head, a column boundary at its end). When the history run
+  reaches the head's first sample, the head is filtered again going on from
+  it and its columns made again, with the history samples in the first one
+  (kept, filtered, as the tail); a live run still in its head goes on from
+  there. A live run that starts where history already ends goes on from the
+  history run, and one rebuilt by `absorb` goes on from the old live run.
+  History that does not reach the head (a gap at the split) leaves it as it
+  was. A new filter cannot be applied to an
   envelope: each helicorder is made again from the traces' samples and asks for
   its whole span's history again (`absorb` only takes an old envelope filtered
   the same way).

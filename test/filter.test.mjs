@@ -160,3 +160,104 @@ test("snippet: a view filters each stretch, the samples kept as recorded", () =>
   assert.equal(s.valueAt(T0).value, y[0]);
   assert.equal(s.valueAt(T0, spec).value, v[0].samples[0]);
 });
+
+/// HeliData's columns by column: k -> [min, max, n, sum]
+function heliColumns(d) {
+  const out = new Map();
+  for (let s = 0; s < d.cap; s++) if (!Number.isNaN(d.k[s]) && d.n[s]) out.set(d.k[s], [d.min[s], d.max[s], d.n[s], d.sum[s]]);
+  return out;
+}
+
+/// The largest difference of two HeliData's column extremes
+function heliDiff(a, b) {
+  const ca = heliColumns(a);
+  const cb = heliColumns(b);
+  assert.deepEqual([...ca.keys()].sort(), [...cb.keys()].sort());
+  let worst = 0;
+  for (const [k, v] of ca) {
+    const u = cb.get(k);
+    assert.equal(u[2], v[2]);
+    worst = Math.max(worst, Math.abs(u[0] - v[0]), Math.abs(u[1] - v[1]));
+  }
+  return worst;
+}
+
+/// A HeliData given y in order, in records of `rec` samples
+function heliInOrder(spec, rate, y, rec) {
+  const d = new HeliData(3600e3, 500, spec);
+  for (let i = 0; i < y.length; i += rec) d.append(T0 + (i * 1000) / rate, rate, y.slice(i, i + rec));
+  return d;
+}
+
+test("helicorder: history joining live data refilters the live start", () => {
+  const spec = parseFilter("bp0.5-2");
+  const rate = 40;
+  const rec = 128;
+  const y = signal(12000);
+  const ref = heliInOrder(spec, rate, y, rec);
+  // split mid-column (columns are 500 ms, 20 samples): the history in the
+  // split's column is put back
+  for (const split of [4000, 4010]) {
+    const late = new HeliData(3600e3, 500, spec);
+    for (let i = split; i < y.length; i += rec) late.append(T0 + (i * 1000) / rate, rate, y.slice(i, i + rec));
+    late.beginHistory(T0 + (split * 1000) / rate);
+    for (let i = 0; i < split; i += rec) late.appendHistory(T0 + (i * 1000) / rate, rate, y.slice(i, i + rec));
+    assert.equal(late.head, null);
+    // what is left is the live run's own decayed start, past the head
+    assert.ok(heliDiff(ref, late) < 0.5, `split ${split}: ${heliDiff(ref, late)}`);
+  }
+});
+
+test("helicorder: a live run starting where history ends, or joined while in its head, goes on", () => {
+  const spec = parseFilter("hp0.1");
+  const rate = 20;
+  const y = signal(6000);
+  const ref = heliInOrder(spec, rate, y, 100);
+  const split = 3000;
+  const at = (i) => T0 + (i * 1000) / rate;
+  // history first, then live
+  const a = new HeliData(3600e3, 500, spec);
+  a.beginHistory(at(split));
+  for (let i = 0; i < split; i += 100) a.appendHistory(at(i), rate, y.slice(i, i + 100));
+  for (let i = split; i < y.length; i += 100) a.append(at(i), rate, y.slice(i, i + 100));
+  assert.ok(heliDiff(ref, a) < 1e-2);
+  // live begins, history joins while the live run is still in its head
+  // (40 s at 0.1 Hz), then live goes on from the refiltered head
+  const b = new HeliData(3600e3, 500, spec);
+  for (let i = split; i < split + 200; i += 100) b.append(at(i), rate, y.slice(i, i + 100));
+  b.beginHistory(at(split));
+  for (let i = 0; i < split; i += 100) b.appendHistory(at(i), rate, y.slice(i, i + 100));
+  for (let i = split + 200; i < y.length; i += 100) b.append(at(i), rate, y.slice(i, i + 100));
+  assert.ok(heliDiff(ref, b) < 1e-2);
+});
+
+test("trace: where a filter's fresh start rings", () => {
+  const spec = parseFilter("hp1"); // settles in 2 s
+  const rate = 50;
+  const y = signal(1000);
+  const d = new TraceData(600e3, 250, spec);
+  d.append(T0, rate, y.slice(0, 500));
+  d.append(T0 + 10e3, rate, y.slice(500)); // joined
+  d.append(T0 + 60e3, rate, y.slice(0, 100)); // after a gap
+  assert.deepEqual(d.transients(), [
+    [T0, T0 + 2000],
+    [T0 + 60e3, T0 + 62e3],
+  ]);
+  // the gap filled: one run from the start
+  d.append(T0 + 20e3, rate, new Int32Array(2000).fill(5000));
+  assert.deepEqual(d.transients(), [[T0, T0 + 2000]]);
+  d.setFilter(null);
+  assert.deepEqual(d.transients(), []);
+  // a start trimmed while it still rings over what is kept
+  const lp = new TraceData(20e3, 250, parseFilter("lp0.1")); // settles in 20 s
+  lp.append(T0, rate, y.slice(0, 500));
+  lp.append(T0 + 10e3, rate, y.slice(500, 1000));
+  lp.append(T0 + 20e3, rate, y.slice(0, 500));
+  lp.append(T0 + 30e3, rate, y.slice(500, 1000));
+  assert.equal(lp.chunks[0].startMs, T0 + 10e3);
+  assert.deepEqual(lp.transients(), [[T0, T0 + 20e3]]);
+  // none where the filter can't apply
+  const raw = new TraceData(600e3, 1000, spec);
+  raw.append(T0, 1, signal(10));
+  assert.deepEqual(raw.transients(), []);
+});

@@ -38,6 +38,9 @@ export const FILTERS = [
 ];
 
 const MAX_CORNER = 0.45; // of the sample rate: a corner at or above it is left out
+// After a fresh start a step's transient falls below 3 % of its peak within
+// about 2 periods of the lowest corner (2.4 for a band-pass to 1 %)
+const SETTLE_PERIODS = 2;
 const Q4 = [1 / (2 * Math.cos(Math.PI / 8)), 1 / (2 * Math.cos((3 * Math.PI) / 8))]; // 4th-order Butterworth
 
 const NUM = String.raw`(\d+(?:\.\d*)?|\.\d+)`;
@@ -95,6 +98,9 @@ function biquad(kind, f, rate, q) {
   return [b[0] / a0, b[1] / a0, b[2] / a0, (-2 * c) / a0, (1 - alpha) / a0];
 }
 
+/// Whether a corner (Hz, or null) can apply at a sample rate
+const fitsRate = (f, rate) => f !== null && f < MAX_CORNER * rate;
+
 const designs = new Map(); // "id@rate" -> sections or null
 
 /// A filter's sections at a sample rate: a Float64Array of [b0, b1, b2,
@@ -106,7 +112,7 @@ export function design(spec, rate) {
   const key = `${spec.id}@${rate}`;
   if (designs.has(key)) return designs.get(key);
   const rows = [];
-  const fits = (f) => f !== null && f < MAX_CORNER * rate;
+  const fits = (f) => fitsRate(f, rate);
   if (fits(spec.lo)) for (const q of Q4) rows.push(...biquad("hp", spec.lo, rate, q));
   if (fits(spec.hi)) for (const q of Q4) rows.push(...biquad("lp", spec.hi, rate, q));
   // a band-pass with its low corner too high would pass nothing useful
@@ -117,6 +123,14 @@ export function design(spec, rate) {
 
 /// Whether a filter can be applied at a sample rate
 export const filterApplies = (spec, rate) => design(spec, rate) !== null;
+
+/// How long a run's start rings, in ms: SETTLE_PERIODS periods of the
+/// filter's lowest corner that applies at the rate; 0 when none applies
+export function settleMs(spec, rate) {
+  if (!design(spec, rate)) return 0;
+  const f = fitsRate(spec.lo, rate) ? spec.lo : spec.hi;
+  return (SETTLE_PERIODS * 1000) / f;
+}
 
 /// Filter state for a constant input x held forever (direct form II
 /// transposed, two values per section)

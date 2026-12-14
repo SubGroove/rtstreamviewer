@@ -24,7 +24,7 @@
 //
 // Copyright 2026 Chad Trabant
 
-import { FilterRun, filterApplies } from "./filter.js";
+import { FilterRun, filterApplies, settleMs } from "./filter.js";
 
 export const LEVELS = 7; // level 0 and six merged levels, up to 64 columns
 
@@ -80,16 +80,20 @@ export class Level {
 /// Samples of one stream, with their envelope.  With a filter (filter.js)
 /// each chunk also holds its samples filtered (`out`) and the filter's state
 /// at its end (`z`), and the envelope, the raw points and valueAt are of the
-/// filtered samples; `samples` stays as recorded.
+/// filtered samples; `samples` stays as recorded.  A chunk where the filter
+/// starts again (`fresh`: the stream's first, after a gap or a new rate)
+/// rings for a while; `transients` says where.
 export class TraceData {
   /// keepMs: how much time to hold (1.5 x the window); colMs: from columnMs;
   /// filter: from parseFilter, or null
   constructor(keepMs, colMs, filter = null) {
     this.keepMs = keepMs;
-    this.chunks = []; // {startMs, rate, samples, endMs, out, z}, by startMs
+    this.chunks = []; // {startMs, rate, samples, endMs, out, z, fresh}, by startMs
     this.rate = 0; // of the latest chunk
     this.latestMs = -Infinity; // end of the latest sample
     this.filter = filter;
+    this.trimmedZone = null; // [t0, t1]: a fresh start's ringing, its chunk trimmed
+    this.zones = null; // transients(), cached
     this.build(colMs);
   }
 
@@ -102,6 +106,7 @@ export class TraceData {
   /// Filter the samples held anew (null: none), and rebuild the envelope
   setFilter(filter) {
     this.filter = filter;
+    this.trimmedZone = null;
     for (let i = 0; i < this.chunks.length; i++) this.filterChunk(i);
     this.rebuild(this.colMs);
   }
@@ -116,16 +121,37 @@ export class TraceData {
   /// Filter chunk i, going on from the chunk before when it joins it
   filterChunk(i) {
     const c = this.chunks[i];
+    this.zones = null;
     if (!this.filter) {
       c.out = null;
       c.z = null;
+      c.fresh = false;
       return;
     }
     const run = new FilterRun(this.filter);
     const prev = this.chunks[i - 1];
-    if (prev?.z && TraceData.joined(prev, c)) run.setState(prev.z);
+    const goesOn = !!prev?.z && TraceData.joined(prev, c);
+    if (goesOn) run.setState(prev.z);
     c.out = run.run(c.startMs, c.rate, c.samples);
     c.z = run.state();
+    c.fresh = !goesOn;
+  }
+
+  /// Where the filter rings after starting again: [[t0, t1], ...] in time
+  /// order, each from a fresh chunk's first sample for settleMs (none
+  /// without a filter, or where it can't apply)
+  transients() {
+    if (this.zones) return this.zones;
+    const out = [];
+    if (this.filter) {
+      if (this.trimmedZone) out.push(this.trimmedZone);
+      for (const c of this.chunks) {
+        const d = c.fresh ? settleMs(this.filter, c.rate) : 0;
+        if (d) out.push([c.startMs, c.startMs + d]);
+      }
+    }
+    this.zones = out;
+    return out;
   }
 
   build(colMs) {
@@ -219,7 +245,16 @@ export class TraceData {
     const before = this.latestMs - this.keepMs;
     let n = 0;
     while (n < this.chunks.length && this.chunks[n].endMs < before) n++;
-    if (n) this.chunks.splice(0, n);
+    if (!n) return;
+    // a fresh start trimmed may still ring over the chunks kept
+    for (let i = 0; i < n; i++) {
+      const c = this.chunks[i];
+      const d = c.fresh && this.filter ? settleMs(this.filter, c.rate) : 0;
+      if (d) this.trimmedZone = [c.startMs, c.startMs + d];
+    }
+    if (this.trimmedZone && this.trimmedZone[1] < before) this.trimmedZone = null;
+    this.chunks.splice(0, n);
+    this.zones = null;
   }
 
   /// Add a chunk to level 0, then update the merged levels above it

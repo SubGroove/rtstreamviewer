@@ -27,8 +27,10 @@
 // Copyright 2026 Chad Trabant
 
 import { Level, columnMs } from "./trace.js";
-import { FilterRun } from "./filter.js";
+import { FilterRun, settleMs } from "./filter.js";
 import { colorList, dayOf, formatValue, localLabel, niceTicks, tickLabel, timeStep, zoneName } from "./plot.js";
+
+const HEAD_SETTLES = 2; // a live run's start kept as recorded: settleMs this many times over
 
 const MARGIN_L = 50; // CSS px, line start times, local; at least
 const MARGIN_R = 46; // CSS px, line start times, UTC
@@ -104,7 +106,10 @@ export function selectionRange(tDown, tUp, dragged) {
 /// The envelope of one stream over a span: a ring of columns.  With a
 /// filter, samples are filtered as they are taken (the envelope keeps no
 /// samples to filter later): live and history each by a run of their own,
-/// going on from record to record.
+/// going on from record to record.  The live run's start would ring where
+/// history joins it, so its first few periods are kept as recorded (the
+/// head) until history reaches them; then they are filtered again, going on
+/// from the history run, and their columns made again.
 export class HeliData extends Level {
   /// keepMs: the time to hold (the span and a line more); colMs: the
   /// column duration (see heliColumnMs); filter: from parseFilter, or null
@@ -121,6 +126,12 @@ export class HeliData extends Level {
     // splitMs; append takes nothing before it, so the two never overlap
     this.splitMs = -Infinity;
     this.historyMs = -Infinity; // the latest history sample taken
+    // The live run's start: {startMs, endMs, records: [{startMs, rate,
+    // samples}], open}, samples before endMs (a column boundary) as
+    // recorded; open while the live run hasn't gone past them.  undefined
+    // before the live run starts, null when none is kept.
+    this.head = undefined;
+    this.tail = []; // history filtered in the split's column: [{startMs, dt, values}]
   }
 
   /// Add a record's samples.  Samples at or before the latest one taken
@@ -134,6 +145,7 @@ export class HeliData extends Level {
     if (startMs <= this.latestMs + dt / 2) i = Math.floor((this.latestMs - startMs) / dt + 0.5) + 1;
     if (startMs < this.splitMs) i = Math.max(i, Math.ceil((this.splitMs - startMs) / dt - 1e-9));
     if (i >= samples.length) return;
+    if (this.liveRun) this.keepHead(startMs, rate, samples, i);
     this.take(this.liveRun, startMs, rate, samples, i, samples.length);
     this.latestMs = startMs + (samples.length - 1) * dt;
     this.rate = rate;
@@ -145,6 +157,66 @@ export class HeliData extends Level {
   beginHistory(splitMs) {
     this.splitMs = splitMs;
     this.historyMs = -Infinity;
+    this.tail = [];
+  }
+
+  /// Before the live run takes samples [from, ...) of a record: at its
+  /// start, go on from the history run if it ends just there, otherwise
+  /// begin the head; then keep the record's samples within the head
+  keepHead(startMs, rate, samples, from) {
+    const dt = 1000 / rate;
+    const t = startMs + from * dt;
+    if (this.head === undefined) {
+      this.head = null;
+      const h = this.historyRun;
+      if (h.applicable && Math.abs(h.rate - rate) <= 1e-9 * rate && Math.abs(h.nextMs - t) <= dt / 2) {
+        this.liveRun.setState(h.state());
+        return;
+      }
+      const d = settleMs(this.filter, rate);
+      if (!d) return;
+      const w = this.colMs;
+      this.head = { startMs: t, endMs: Math.ceil((t + HEAD_SETTLES * d) / w) * w, records: [], open: true };
+    }
+    const head = this.head;
+    if (!head?.open) return;
+    const to = Math.min(samples.length, Math.ceil((head.endMs - startMs) / dt - 1e-9));
+    if (to > from) head.records.push({ startMs: startMs + from * dt, rate, samples: Float64Array.from(samples.subarray(from, to)) });
+    if (to < samples.length) head.open = false;
+  }
+
+  /// Filter the head again going on from the history run, when that ends
+  /// just before it: its columns are made again, with the history samples
+  /// they hold (the tail)
+  joinHead() {
+    const head = this.head;
+    const h = this.historyRun;
+    if (!head?.records.length || !h.applicable) return;
+    const first = head.records[0];
+    const dt = 1000 / first.rate;
+    if (Math.abs(h.rate - first.rate) > 1e-9 * first.rate || Math.abs(h.nextMs - head.startMs) > dt / 2) return;
+    const w = this.colMs;
+    const kA = Math.floor(head.startMs / w);
+    const last = head.records[head.records.length - 1];
+    const kB = Math.floor((last.startMs + (last.samples.length - 1) * (1000 / last.rate)) / w);
+    for (let k = kA; k <= kB; k++) {
+      const s = this.find(k);
+      if (s < 0) continue;
+      this.min[s] = Infinity;
+      this.max[s] = -Infinity;
+      this.n[s] = 0;
+      this.sum[s] = 0;
+    }
+    for (const p of this.tail) {
+      const from = Math.max(0, Math.ceil((kA * w - p.startMs) / p.dt - 1e-9));
+      if (from < p.values.length) this.add(p.startMs, p.dt, p.values, from, p.values.length);
+    }
+    const run = new FilterRun(this.filter);
+    run.setState(h.state());
+    for (const r of head.records) this.add(r.startMs, 1000 / r.rate, run.run(r.startMs, r.rate, r.samples), 0, r.samples.length);
+    if (head.open) this.liveRun.setState(run.state());
+    this.head = null;
+    this.tail = [];
   }
 
   /// Add a record of history: only its samples before splitMs, and after
@@ -158,6 +230,7 @@ export class HeliData extends Level {
     if (i >= end) return;
     this.take(this.historyRun, startMs, rate, samples, i, end);
     this.historyMs = startMs + (end - 1) * dt;
+    if (this.head) this.joinHead();
     if (!this.rate) this.rate = rate;
     this.version += 1;
   }
@@ -180,6 +253,11 @@ export class HeliData extends Level {
     if (other.latestMs > this.latestMs) {
       this.latestMs = other.latestMs;
       this.rate = other.rate;
+      // filtered the same: the live run goes on, with no fresh start
+      if (this.liveRun && other.liveRun && other.filter.id === this.filter.id) {
+        this.liveRun.setState(other.liveRun.state());
+        this.head = null;
+      }
     }
     this.earliestMs = Math.min(this.earliestMs, other.earliestMs);
     this.version += 1;
@@ -193,7 +271,14 @@ export class HeliData extends Level {
       this.add(startMs, dt, samples, from, to);
       return;
     }
-    this.add(startMs + from * dt, dt, run.run(startMs, rate, samples, from, to), 0, to - from);
+    const out = run.run(startMs, rate, samples, from, to);
+    const t = startMs + from * dt;
+    this.add(t, dt, out, 0, to - from);
+    if (run === this.historyRun) {
+      // history in the split's column, for joinHead to put back
+      const a = Math.max(0, Math.ceil((Math.floor(this.splitMs / this.colMs) * this.colMs - t) / dt - 1e-9));
+      if (a < out.length) this.tail.push({ startMs: t + a * dt, dt, values: out.slice(a) });
+    }
   }
 
   /// Samples [from, to) of a record into their columns

@@ -80,6 +80,7 @@ const offAt = (off, t) => (off ? off.a + off.b * (t - off.t0) : 0);
 const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT = `11px ${FONT_FAMILY}`;
 const MARKER_HIT = 4; // CSS px either side of a marker for the readout
+const DIM_ALPHA = 0.35; // of a trace where a filter's fresh start rings
 
 // time-axis steps, ms
 const STEPS = [
@@ -931,7 +932,7 @@ export class Plot {
     const lo = t.mid - half;
     const ys = H / (2 * half);
     const xoff = lw % 2 ? 0.5 : 0;
-    ctx.beginPath();
+    const path = new Path2D();
     let col = NaN;
     let mn = 0;
     let mx = 0;
@@ -948,9 +949,9 @@ export class Plot {
       const x = count === 1 && mn === mx ? first / step - origin : col + xoff;
       const down = prevMid > mid;
       const ya = H - ((down ? mx : mn) - lo) * ys;
-      if (gap) ctx.moveTo(x, ya);
-      else ctx.lineTo(x, ya);
-      if (mx !== mn) ctx.lineTo(x, H - ((down ? mn : mx) - lo) * ys);
+      if (gap) path.moveTo(x, ya);
+      else path.lineTo(x, ya);
+      if (mx !== mn) path.lineTo(x, H - ((down ? mn : mx) - lo) * ys);
       prev = last;
       prevMid = mid;
     };
@@ -976,7 +977,7 @@ export class Plot {
     ctx.strokeStyle = t.color;
     ctx.lineWidth = lw;
     ctx.lineJoin = "bevel";
-    ctx.stroke();
+    this.strokeDimmed(t, ctx, path, xa, xb, origin, step, H);
     if (marks.length) {
       // at the bottom: the stream's name covers the top left
       ctx.textBaseline = "bottom";
@@ -986,6 +987,39 @@ export class Plot {
         ctx.fillText(m.phase, m.x + 2 * lw, H - Math.round(2 * this.dpr));
       }
     }
+    ctx.restore();
+  }
+
+  /// Stroke a trace's path over device columns [xa, xb), dimmed where its
+  /// filter rings after starting again (TraceData.transients)
+  strokeDimmed(t, ctx, path, xa, xb, origin, step, H) {
+    const dim = [];
+    for (const [z0, z1] of t.data.transients()) {
+      const a = Math.max(xa, Math.floor(z0 / step - origin));
+      const b = Math.min(xb, Math.ceil(z1 / step - origin));
+      if (a < b) dim.push([a, b]);
+    }
+    if (!dim.length) {
+      ctx.stroke(path);
+      return;
+    }
+    const clear = new Path2D();
+    const dimmed = new Path2D();
+    let x = xa;
+    for (const [a, b] of dim) {
+      if (a > x) clear.rect(x, 0, a - x, H);
+      dimmed.rect(a, 0, b - a, H);
+      x = Math.max(x, b);
+    }
+    if (x < xb) clear.rect(x, 0, xb - x, H);
+    ctx.save();
+    ctx.clip(clear);
+    ctx.stroke(path);
+    ctx.restore();
+    ctx.save();
+    ctx.clip(dimmed);
+    ctx.globalAlpha = DIM_ALPHA;
+    ctx.stroke(path);
     ctx.restore();
   }
 
@@ -1205,7 +1239,10 @@ export class Plot {
         const v = s.value - offAt(tr.off, s.t);
         const text = Number.isInteger(v) ? String(v) : v.toPrecision(6);
         const notes = [];
-        if (this.filter && !tr.unfiltered) notes.push("filtered");
+        if (this.filter && !tr.unfiltered) {
+          const settling = tr.data.transients().some(([z0, z1]) => s.t >= z0 && s.t < z1);
+          notes.push(settling ? "filtered, settling" : "filtered");
+        }
         if (tr.off) notes.push(this.detrend ? "detrended" : "demeaned");
         const note = notes.length ? ` (${notes.join(", ")})` : "";
         lines.push(`${tr.title}  ${text}${note}`);
