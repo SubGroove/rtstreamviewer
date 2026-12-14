@@ -564,6 +564,18 @@ length (`lineLayout`), the newest at the bottom.
   pointer in their hover text. While a helicorder is open, events are asked
   for back over its span and a line, not only 1.5 Time ranges, and asked
   again when the first helicorder opens or the span changes.
+- **Earthquake banner.** Under the view shown, `#quakes` lists the events
+  with a phase mark in that view's time range (`eventsInView` in `fdsn.js`):
+  the traces' range as drawn (`Plot.viewEnd` less its span, so it follows a
+  paused pan or zoom too), or the helicorder's lines (`lineLayout`). Each
+  event is listed once, newest first, with the nearest and farthest distance
+  of the stations marking it in view. The marks carry their event and
+  distance for this. Rather than hooks into the plot's scrolling, the
+  banner is recomputed every second while viewing with Phase arrivals on and
+  the page visible, and when the marks change; the DOM is touched only when
+  its text changes. It is sticky at the bottom of the main area, at most
+  about four lines before it scrolls, and `room()` leaves space for it so
+  Plot height Auto and the helicorder fit above it.
 
 ## Phases, events and station metadata
 

@@ -6,6 +6,7 @@ import {
   distanceDeg,
   eventQueryUrl,
   eventShown,
+  eventsInView,
   isFdsnEvent,
   parseEventRule,
   parseEventText,
@@ -171,4 +172,25 @@ test("parseEventRule: a list that is not a rule is the default's", () => {
   // the default isn't changed through a rule
   parseEventRule("", "").mag.push(9);
   assert.deepEqual(parseEventRule("", ""), dflt);
+});
+
+test("eventsInView lists each event with a mark in view once, newest first", () => {
+  const a = { id: "a", timeMs: 1000 };
+  const b = { id: "b", timeMs: 2000 };
+  const c = { id: "c", timeMs: 500 };
+  const marks = [
+    { ms: 5000, phase: "P", ev: a, deg: 10 },
+    { ms: 9000, phase: "S", ev: a, deg: 10 },
+    { ms: 6000, phase: "P", ev: a, deg: 14 }, // another station
+    { ms: 7000, phase: "P", ev: b, deg: 3 },
+    { ms: 99000, phase: "P", ev: c, deg: 50 }, // out of view
+    { ms: 6000, phase: "P" }, // no event
+  ];
+  assert.deepEqual(eventsInView(marks, 4000, 10000), [
+    { ev: b, minDeg: 3, maxDeg: 3 },
+    { ev: a, minDeg: 10, maxDeg: 14 },
+  ]);
+  assert.deepEqual(eventsInView(marks, 0, 1000), []);
+  // the ends of the range are in view
+  assert.equal(eventsInView(marks, 9000, 9000).length, 1);
 });

@@ -367,7 +367,8 @@
     .dot.live { animation: none; }
   }
 
-  main { grid-area: main; min-width: 0; min-height: 0; overflow: auto; padding: 8px 12px; }
+  main { grid-area: main; min-width: 0; min-height: 0; overflow: auto; padding: 8px 12px; display: flex; flex-direction: column; }
+  main > * { flex: none; }
   main .placeholder { color: var(--muted); margin: 40px auto; max-width: 34em; text-align: center; }
   /* the tabs, in the header: Waveforms, then the helicorders opened. The
      strip reaches over the header's rule, so the tab shown covers it and
@@ -410,6 +411,18 @@
   #source { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* a helicorder: lib/helicorder.js draws in .helibox; viewer.js sets the height */
   #heli { display: flex; flex-direction: column; min-height: 240px; }
+  /* the earthquakes with phase marks in view, kept at the bottom of the
+     view; a few lines, then it scrolls (viewer.js updateBanner) */
+  .quakes {
+    position: sticky; bottom: 0; z-index: 3; margin-top: auto; padding: 3px 8px;
+    max-height: calc(4 * 1.5em + 6px); overflow-y: auto; line-height: 1.5;
+    font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+  }
+  .quakes[hidden] { display: none; }
+  #display:has(+ .quakes:not([hidden])) { margin-bottom: 6px; }
+  .quakes > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .quakes b { color: var(--text); }
   #heli[hidden] { display: none; }
   .helibar .title { color: var(--text); font-weight: 600; }
   .helibar .history { display: flex; gap: 6px; align-items: center; }
@@ -849,7 +862,10 @@
         earthquakes. A red line labeled <b>P</b> marks the first P, and a green line
         labeled <b>S</b> the first S (ak135 model). They appear on the traces, as ticks
         on helicorder lines, and in a helicorder's closer look. With <b>Readout</b> on,
-        hovering over a mark names the event, its origin time, distance and depth.</p>
+        hovering over a mark names the event, its origin time, distance and depth.
+        While any marks are in view, a banner at the bottom of the view lists their
+        earthquakes, newest first: magnitude, place, origin time, depth and distance
+        from the stations shown.</p>
       <ul>
         <li>It needs each server's <b>station service</b> (on its card in Data sources)
           for the stations' coordinates.</li>
@@ -1072,6 +1088,8 @@
     </div>
   </div>
   <div id="display"></div>
+  <!-- the earthquakes with phase marks in the view shown (Phase arrivals) -->
+  <div id="quakes" class="quakes" hidden role="status" aria-label="Earthquakes marked"></div>
 </main>
 
 <!-- a helicorder's pane, cloned by viewer.js -->

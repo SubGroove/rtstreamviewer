@@ -268,3 +268,21 @@ export function eventShown(mag, deg, rule = EVENT_RULE) {
   if (deg <= rule.dist[1]) return mag >= rule.mag[1];
   return mag >= rule.mag[2];
 }
+
+/// The events with a phase mark ({ms, ev, deg}) within [t0, t1], each once
+/// with the least and greatest distance of the stations marking it in
+/// view, newest first: [{ev, minDeg, maxDeg}]
+export function eventsInView(marks, t0, t1) {
+  const byEvent = new Map();
+  for (const m of marks) {
+    if (!m.ev || m.ms < t0 || m.ms > t1) continue;
+    const key = m.ev.id || m.ev;
+    const e = byEvent.get(key);
+    if (!e) byEvent.set(key, { ev: m.ev, minDeg: m.deg, maxDeg: m.deg });
+    else {
+      e.minDeg = Math.min(e.minDeg, m.deg);
+      e.maxDeg = Math.max(e.maxDeg, m.deg);
+    }
+  }
+  return [...byEvent.values()].sort((a, b) => b.ev.timeMs - a.ev.timeMs);
+}

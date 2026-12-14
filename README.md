@@ -306,6 +306,11 @@ arrival (labeled when the lines are far enough apart), and in a helicorder's clo
 look, as on the traces. Hovering over a mark there names the event in the bar above,
 or under the closer look.
 
+While any marks are in view, a banner at the bottom of the Waveforms view or the
+helicorder shown lists their earthquakes, newest first: magnitude, place, origin time
+(UTC), depth and distance (a range when several stations mark it). It shows about four
+at a time and scrolls for more, and it disappears when no mark is in view.
+
 - **Station service (optional)**, in each server's card in the Data sources panel, is the
   fdsnws-station service that gives that server's channels' coordinates (text format,
   `level=channel`), asked when its streams are first viewed. It isn't needed for

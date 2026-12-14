@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- With Phase arrivals on, a banner at the bottom of the Waveforms view and of a
+  helicorder lists the earthquakes whose P or S marks are in view.
+
 ## [0.1.0] - 2026-12-13
 
 Initial version of a real-time stream viewer.

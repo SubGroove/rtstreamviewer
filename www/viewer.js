@@ -56,11 +56,12 @@
 import { baseId, discover, labelOf, splitId, streamPattern } from "./lib/seedlink.js";
 import { Plot, colorList, formatLocalTime, formatTime, localLabel, zoneName } from "./lib/plot.js";
 import { SpectrogramTape } from "./lib/spectrogram.js";
-import { HeliData, Helicorder, Snippet, SnippetData, heliColumnMs } from "./lib/helicorder.js";
+import { HeliData, Helicorder, Snippet, SnippetData, heliColumnMs, lineLayout } from "./lib/helicorder.js";
 import { FILTERS, filterLabel, filterTitle, parseFilter } from "./lib/filter.js";
 import {
   distanceDeg,
   eventShown,
+  eventsInView,
   fetchChannels,
   fetchEvents,
   isFdsnEvent,
@@ -1430,6 +1431,8 @@ class Viewer {
     this.channelFetches = new Map(); // source id -> AbortController of its fetch under way
     this.eventFetch = null;
     this.eventTimer = 0;
+    this.bannerTimer = 0; // keeps the earthquake banner in step with the view
+    this.bannerText = "";
     this.statsTimer = setInterval(() => this.showStats(), 1000);
   }
 
@@ -1719,6 +1722,7 @@ class Viewer {
     this.events = [];
     clearInterval(this.eventTimer);
     this.eventTimer = 0;
+    this.syncBanner();
     this.plot?.destroy();
     this.plot = null;
     this.traces.clear();
@@ -2015,6 +2019,67 @@ class Viewer {
     for (const key of this.traces.keys()) this.applyPhases(key);
     this.heli?.setMarkers(state.tab ? this.phaseMarks(state.tab) : []);
     if (this.zoom) this.snippet?.setMarkers(this.phaseMarks(this.zoom.key));
+    this.syncBanner();
+  }
+
+  /// Refresh the earthquake banner every second while it may show
+  /// something (viewing, Phase arrivals on, the page visible), so it
+  /// follows the traces' scrolling, panning and zooming and a helicorder's
+  /// new lines; otherwise hide it
+  syncBanner() {
+    const on = this.running && state.phases && !document.hidden;
+    if (on && !this.bannerTimer) this.bannerTimer = setInterval(() => this.updateBanner(), 1000);
+    else if (!on && this.bannerTimer) {
+      clearInterval(this.bannerTimer);
+      this.bannerTimer = 0;
+    }
+    this.updateBanner();
+  }
+
+  /// The earthquake banner, under the view shown: the events with a phase
+  /// mark in its time range (eventsInView), hidden when there are none
+  updateBanner() {
+    let shown = [];
+    if (this.running && state.phases) {
+      if (state.tab) {
+        const { first, count } = lineLayout(this.heliSpanMs, this.heliLineMs, Date.now());
+        shown = eventsInView(this.phaseMarks(state.tab), first, first + count * this.heliLineMs);
+      } else if (this.plot) {
+        const end = this.plot.viewEnd();
+        const marks = [...this.traces.keys()].flatMap((k) => this.phaseMarks(k));
+        shown = eventsInView(marks, end - this.plot.spanMs, end);
+      }
+    }
+    const lines = shown.map(({ ev, minDeg, maxDeg }) => {
+      const near = minDeg.toFixed(1);
+      const far = maxDeg.toFixed(1);
+      return [
+        `M${ev.mag.toFixed(1)}`,
+        [
+          ev.place || `${ev.lat.toFixed(2)}, ${ev.lon.toFixed(2)}`,
+          `${formatTime(ev.timeMs).slice(0, 19)} UTC`,
+          `${Math.round(ev.depthKm)} km deep`,
+          `Δ ${near === far ? near : `${near}–${far}`}°`,
+        ].join(" · "),
+      ];
+    });
+    const text = JSON.stringify(lines);
+    if (text === this.bannerText) return;
+    this.bannerText = text;
+    const banner = $("quakes");
+    const wasHidden = banner.hidden;
+    banner.replaceChildren(
+      ...lines.map(([mag, rest]) => {
+        const row = document.createElement("div");
+        const b = document.createElement("b");
+        b.textContent = mag;
+        row.append(b, ` ${rest}`);
+        row.title = `${mag} ${rest}`;
+        return row;
+      }),
+    );
+    banner.hidden = !lines.length;
+    if (banner.hidden !== wasHidden) this.layout();
   }
 
   /// The predicted first P and S of each event a stream's station should
@@ -2033,7 +2098,7 @@ class Viewer {
         `M${ev.mag.toFixed(1)} ${ev.place}, ${formatTime(ev.timeMs).slice(11, 19)} UTC, ` +
         `Δ ${deg.toFixed(1)}°, ${Math.round(ev.depthKm)} km deep`;
       for (const phase of ["P", "S"]) {
-        if (tt[phase] !== null) marks.push({ ms: ev.timeMs + tt[phase] * 1000, phase, text });
+        if (tt[phase] !== null) marks.push({ ms: ev.timeMs + tt[phase] * 1000, phase, text, ev, deg });
       }
     }
     return marks;
@@ -2077,6 +2142,7 @@ class Viewer {
   }
 
   syncAnimation() {
+    this.syncBanner();
     if (!this.plot) return;
     if (document.hidden || state.tab) this.plot.stop();
     else this.plot.start();
@@ -2097,6 +2163,8 @@ class Viewer {
     const main = document.querySelector("main");
     let room = main.clientHeight - cssPx(main, "padding-top") - cssPx(main, "padding-bottom");
     if (!this.head.hidden) room -= this.head.offsetHeight + cssPx(this.head, "margin-bottom");
+    const banner = $("quakes");
+    if (!banner.hidden) room -= banner.offsetHeight;
     return room;
   }
 
