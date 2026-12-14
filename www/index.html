@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Real time stream viewer</title>
+<!-- the icons: icon.svg unless the favicon or icon parameter names another (viewer.js) -->
+<link id="favicon" rel="icon" href="icon.svg">
+<script>
+  // the theme before anything is drawn: "light" or "dark", from the choice
+  // saved by viewer.js, or the system's when it is "system" or unset
+  (() => {
+    let choice = "system";
+    try {
+      choice = localStorage.getItem("rtstreamviewer.theme") || "system";
+    } catch (_) {}
+    const dark = choice === "dark" || (choice !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  })();
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f7f9; --panel: #fff; --text: #1d232b; --muted: #5f6b7a;
+    --line: #d9dee5; --accent: #1f6feb; --ok: #1a7f37; --warn: #9a6700; --err: #cf222e;
+    --field: #fff; --hover: #eef2f7; --shadow: rgba(0, 0, 0, .18);
+    --chip-bg: #e7eefb; --chip-text: #1f4f8f; --chip-line: #9db8e6;
+    --seg-on-bg: var(--accent); --seg-on-text: #fff;
+    --plot-bg: #fff; --veil: rgba(255, 255, 255, .8); --readout-bg: rgba(255, 255, 255, .95);
+    /* canvas colours, read by lib/plot.js; the traces' are the palette's, below */
+    --plot-frame: #d9dee5; --plot-grid: #eef1f5;
+    --plot-text: #1d232b; --plot-muted: #5f6b7a;
+    --plot-phase-p: #c62828; --plot-phase-s: #1a7f37;
+    --heli-select: rgba(31, 111, 235, .16); /* the time selected for a closer look */
+    --row-h: 24px; /* height of every stream list row, read by viewer.js */
+    --header-h: 0px; /* set by viewer.js */
+    --side-w: 352px; /* the Data sources panel */
+    --side-bg: #eef1f5; --card-shadow: rgba(16, 24, 40, .08); --handle-bg: #fff;
+  }
+  :root[data-theme=dark] {
+    color-scheme: dark;
+    --bg: #0f1318; --panel: #171c23; --text: #d6dde6; --muted: #8b97a6;
+    --line: #2d3540; --accent: #3b82f6; --ok: #3fb950; --warn: #d29922; --err: #f85149;
+    --field: #1d232b; --hover: #222a34; --shadow: rgba(0, 0, 0, .5);
+    --chip-bg: #1d2d45; --chip-text: #9cc0f5; --chip-line: #35588a;
+    --seg-on-bg: #9cc0f5; --seg-on-text: #0f1318;
+    --plot-bg: #12171d; --veil: rgba(18, 23, 29, .8); --readout-bg: rgba(23, 28, 35, .95);
+    --plot-frame: #2d3540; --plot-grid: #1e252e;
+    --plot-text: #d6dde6; --plot-muted: #8b97a6;
+    --plot-phase-p: #f47067; --plot-phase-s: #57c46a;
+    --heli-select: rgba(59, 130, 246, .24);
+    --side-bg: #12171d; --card-shadow: rgba(0, 0, 0, .35); --handle-bg: #1d232b;
+  }
+  /* Trace colour palettes, chosen in the settings (the colors parameter):
+     each a list of colours for the light theme and one for the dark.  The
+     traces take the first, or cycle through them when One colour is off;
+     helicorder lines cycle through them.  --palettes lists the palettes
+     offered, in order, the first the default; rtstreamviewer.css beside the
+     page may change these or add more (see README.md, Styling). */
+  :root { --palettes: classic, ink, yellow-blue, viridis; }
+  [data-colors=classic] {
+    --colors-light: #1f4f8f, #c62828, #1d232b, #1a7f37;
+    --colors-dark: #7fb0f5, #f47067, #d6dde6, #57c46a;
+  }
+  [data-colors=ink] {
+    --colors-light: #1d232b, #6b7686;
+    --colors-dark: #e6ebf1, #8b97a6;
+  }
+  /* yellow is faint on a light plot and dark blue on a dark one: dark blue
+     and a gold on light, bright yellow and a lighter blue on dark */
+  [data-colors=yellow-blue] {
+    --colors-light: #0b2e6f, #d6a300;
+    --colors-dark: #ffdb3d, #6f9cf5;
+  }
+  /* steps along viridis (as the spectrograms), easy to tell apart with the
+     common colour vision deficiencies; each theme takes the part of the
+     scale that stands out from its background (0 to .5 light, .4 to 1 dark) */
+  [data-colors=viridis] {
+    --colors-light: #440154, #414487, #2a788e, #21918c;
+    --colors-dark: #2a788e, #22a884, #7ad151, #fde725;
+  }
+  [data-colors] { --trace-colors: var(--colors-light); }
+  [data-theme=dark] [data-colors], [data-theme=dark][data-colors] { --trace-colors: var(--colors-dark); }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  html, body { height: 100dvh; }
+  body {
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--text); background: var(--bg);
+    display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: var(--side-w) 1fr;
+    grid-template-areas: "top top" "side main" "foot foot";
+  }
+  /* the header: the title over the Data sources panel, the tabs, and the
+     settings button, each cell set off by a rule */
+  header {
+    grid-area: top; display: flex; align-items: stretch; min-width: 0; min-height: 44px;
+    background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  header .brand {
+    flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+    border-right: 1px solid var(--line); white-space: nowrap; min-width: 0;
+  }
+  header .logo { flex: none; width: 24px; height: 24px; object-fit: contain; }
+  header .logo[hidden] { display: none; }
+  /* as wide as the panel while it is in, its rule continuing the panel's edge */
+  body.side-open .brand { width: var(--side-w); }
+  header h1 { font-size: 16px; margin: 0; overflow: hidden; text-overflow: ellipsis; }
+  header .gear { flex: none; display: flex; align-items: center; padding: 0 10px; border-left: 1px solid var(--line); }
+  input, select, button { font: inherit; }
+  input[type=text], input[type=password], input[type=number], select {
+    padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--field); color: var(--text);
+  }
+  button {
+    padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px;
+    background: var(--field); color: var(--text); cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  /* a quiet button: text in the accent colour */
+  button.link { border-color: transparent; background: none; color: var(--accent); padding: 2px 6px; }
+  button.link:hover { background: var(--hover); }
+  button.icon {
+    display: inline-flex; align-items: center; justify-content: center; padding: 0; width: 28px; height: 28px;
+    border-color: transparent; background: none; color: var(--muted); border-radius: 6px;
+  }
+  button.icon:hover { background: var(--hover); color: var(--text); }
+  button svg, .chev { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round; }
+  button:disabled { opacity: .5; cursor: default; }
+  #state { display: flex; gap: 8px; align-items: center; }
+  #settingstoggle { font-size: 16px; line-height: 1; padding: 4px 8px; }
+  #settingstoggle[aria-expanded=true] { background: var(--chip-bg); border-color: var(--chip-line); color: var(--chip-text); }
+
+  /* the settings fly-out, from the right below the header */
+  #settings {
+    position: fixed; z-index: 20; top: var(--header-h); right: 0; bottom: 0; width: min(100%, 400px);
+    display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; overflow: auto;
+    background: var(--panel); border-left: 1px solid var(--line); box-shadow: -4px 0 16px var(--shadow);
+    transform: translateX(100%); visibility: hidden; transition: transform .18s ease, visibility 0s .18s;
+  }
+  #settings.on { transform: none; visibility: visible; transition: transform .18s ease; }
+  #settings label { display: flex; gap: 6px; align-items: center; }
+  #settings label.field { justify-content: space-between; color: var(--muted); }
+  /* the theme: a pill of three choices, the chosen one filled */
+  #settings .seg {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; margin: 0; padding: 3px; min-width: 0;
+    border: 1px solid var(--line); border-radius: 999px;
+  }
+  #settings .seg legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #settings .seg label { justify-content: center; gap: 8px; padding: 4px 8px; border-radius: 999px; cursor: pointer; }
+  #settings .seg label:hover { background: var(--hover); }
+  #settings .seg label:has(:checked) { background: var(--seg-on-bg); color: var(--seg-on-text); }
+  #settings .seg label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #settings .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  #settings .seg svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round; }
+  /* the trace palettes: a tile for each, its colours over its name */
+  #colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+  #colors legend { padding: 0; margin-bottom: 6px; color: var(--muted); }
+  #colors label {
+    flex-direction: column; align-items: stretch; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 8px;
+    font-size: 12px; text-align: center; cursor: pointer; min-height: 44px;
+  }
+  #colors label:hover { background: var(--hover); }
+  #colors label:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  #colors label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #colors input { position: absolute; opacity: 0; pointer-events: none; }
+  #colors .swatch { display: flex; height: 14px; border-radius: 3px; overflow: hidden; background: var(--plot-bg);
+    box-shadow: inset 0 0 0 1px var(--line); }
+  #colors .swatch span { flex: 1; }
+  /* a service URL: the label above, the box and its list of well-known ones */
+  #settings label.stack { flex-direction: column; align-items: stretch; gap: 2px; color: var(--muted); }
+  #settings .svc { display: flex; }
+  #settings .svc input { flex: 1; min-width: 0; }
+  #settings .svc select { width: 2.2em; margin-left: 2px; }
+  #settings .note { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; margin-top: -6px; }
+  #settings .note:not([id]) { margin-top: -4px; }
+  #settings .note:empty { display: none; }
+  #settings .note.err { color: var(--err); }
+  #eventrefresh { width: 5em; }
+  /* the events marked at a station: a distance and a magnitude on each row */
+  #eventrule { display: grid; grid-template-columns: auto auto; justify-content: space-between; align-items: center; gap: 6px 12px;
+    margin: 0; padding: 0; border: 0; min-width: 0; color: var(--muted); }
+  #eventrule legend { padding: 0; margin-bottom: 6px; }
+  #eventrule input { width: 4.5em; }
+  #settings .links { display: flex; gap: 6px; }
+  #settings .links button { flex: 1; }
+  #settings #linknote { user-select: all; }
+  #copylink { display: flex; align-items: center; justify-content: center; gap: 6px; }
+  #settings hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 2px 0; }
+  @media (prefers-reduced-motion: reduce) { #settings, #settings.on { transition: none; } }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; display: inline-block; color: var(--muted);
+    background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent); }
+  .dot.ok { color: var(--ok); } .dot.warn { color: var(--warn); } .dot.err { color: var(--err); }
+  .dot.live { animation: live 2s ease-in-out infinite; }
+  @keyframes live { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 8%, transparent); } }
+  .badge { font-size: 12px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); }
+
+  /* the Data sources panel: a card per server, the open one holding its stream list */
+  aside {
+    grid-area: side; display: flex; flex-direction: column; min-height: 0; min-width: 0;
+    background: var(--side-bg); border-right: 1px solid var(--line);
+    transform: translateX(-100%); visibility: hidden; transition: transform .18s ease, visibility 0s .18s;
+  }
+  body.side-shown aside { transform: none; visibility: visible; transition: transform .18s ease; }
+  .sidehead { display: flex; align-items: center; gap: 8px; padding: 10px 10px 2px 14px; }
+  .sidehead h2 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  #sideclose { margin-left: auto; display: none; }
+  #cards { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 10px; }
+  .card {
+    flex: none; display: flex; flex-direction: column; min-height: 0;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 1px 2px var(--card-shadow); transition: box-shadow .15s ease;
+  }
+  .card.open { flex: 1 1 auto; min-height: 320px; box-shadow: 0 1px 2px var(--card-shadow), 0 6px 18px var(--card-shadow); }
+  .cardhead { display: flex; align-items: center; gap: 2px; padding-right: 6px; }
+  .cardtoggle {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left;
+    padding: 10px 6px 10px 10px; border: 0; background: none; border-radius: 10px 0 0 10px;
+  }
+  .cardtoggle .chev { flex: none; width: 14px; height: 14px; color: var(--muted); transition: transform .15s ease; }
+  .card.open .cardtoggle .chev { transform: rotate(90deg); }
+  .cardtoggle .names { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+  .cardtoggle .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cardtoggle .sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cardtoggle .ver {
+    flex: none; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 999px;
+    background: var(--chip-bg); color: var(--chip-text);
+  }
+  .cardtoggle .ver[hidden] { display: none; }
+  /* the server's number, on its traces too, when there is more than one */
+  .cardtoggle .num, .trace .title .src, .helibar .title .src, #source .src {
+    flex: none; font-size: 11px; font-weight: 600; min-width: 18px; text-align: center; padding: 0 4px;
+    border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  .cardtoggle .num[hidden] { display: none; }
+  .trace .title .src, .helibar .title .src, #source .src {
+    display: inline-block; min-width: 0; padding: 0 3px; margin-right: 4px; font-size: 10px; line-height: 12px;
+    border-color: var(--muted);
+  }
+  /* the streams selected on the server */
+  .cardtoggle .count {
+    flex: none; min-width: 22px; text-align: center; font-size: 11px; font-weight: 600; padding: 1px 7px;
+    border-radius: 999px; background: var(--accent); color: #fff; font-variant-numeric: tabular-nums;
+  }
+  .cardtoggle .count[hidden] { display: none; }
+  .cardtoggle .count.many { background: var(--warn); }
+  .card .more { flex: none; }
+  #cardbody { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+  #cardbody[hidden] { display: none; }
+  /* a server's address: shown, or a form to change it */
+  .addrshow { display: flex; align-items: center; gap: 4px; padding: 6px 8px 0 12px; }
+  .addrshow[hidden] { display: none; }
+  #addrtext { flex: 1; min-width: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #addrform { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+  #addrform[hidden] { display: none; }
+  #addrform .lbl { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .addrrow { display: flex; gap: 6px; }
+  .addrrow input { flex: 1; min-width: 0; }
+  .suggest { display: flex; flex-wrap: wrap; gap: 6px; }
+  .suggest:empty { display: none; }
+  .suggest button {
+    font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--chip-bg);
+    border-color: var(--chip-line); color: var(--chip-text);
+  }
+  .addrfoot { display: flex; align-items: center; gap: 8px; }
+  .hint { font-size: 12px; color: var(--muted); }
+  .addrfoot .link { margin-left: auto; }
+  #authbox { display: flex; flex-direction: column; gap: 6px; margin: 8px 10px 0; padding: 10px; border-radius: 8px; background: var(--bg); }
+  #authbox[hidden] { display: none; }
+  #authbox .row { display: flex; align-items: center; gap: 8px; }
+  #authbox .row button { margin-left: auto; }
+  /* the server's station service, folded away: streaming does not need it */
+  #stationbox { margin: 4px 10px 0; font-size: 13px; }
+  #stationbox[hidden] { display: none; }
+  #stationbox summary {
+    display: flex; align-items: center; gap: 6px; padding: 4px 2px; cursor: pointer; list-style: none; color: var(--muted);
+  }
+  #stationbox summary::-webkit-details-marker { display: none; }
+  #stationbox summary:hover { color: var(--text); }
+  #stationbox summary .chev { width: 12px; height: 12px; transition: transform .15s ease; }
+  #stationbox[open] summary .chev { transform: rotate(90deg); }
+  #stationbox .opt { font-size: 12px; opacity: .8; }
+  #stationbox .val { margin-left: auto; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #stationbox .val.err { color: var(--err); }
+  #stationform { display: flex; flex-direction: column; gap: 6px; padding: 6px 10px 10px; border-radius: 8px; background: var(--bg); }
+  #stationform .note { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  #stationform .note:empty { display: none; }
+  #stationform .note.err { color: var(--err); }
+  #cardbody .tools { display: none; flex-direction: column; gap: 6px; padding: 8px 10px; }
+  #cardbody.loaded .tools { display: flex; }
+  #cardbody .tools .row { display: flex; gap: 2px; align-items: center; }
+  #filter { width: 100%; }
+  #cardbody .tools .idle { margin-left: auto; display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
+  /* no scroll anchoring: paintList adds and removes rows at the edges */
+  #streamlist { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; border-top: 1px solid var(--line); }
+  #streamlist:empty { display: none; }
+  #streamlist .spacer { position: relative; }
+  #streamlist .rows { position: absolute; top: 0; left: 0; right: 0; }
+  #streamlist .empty { color: var(--muted); padding: 12px; }
+  #streamlist .empty.err { color: var(--err); overflow-wrap: anywhere; }
+  #streamlist .empty button { display: block; margin-top: 8px; }
+  .loading { display: flex; gap: 8px; align-items: center; color: var(--muted); padding: 12px; }
+  .spinner {
+    flex: none; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent);
+    border-radius: 50%; animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .backfill {
+    display: flex; gap: 10px; align-items: center;
+    padding: 6px 8px; margin-bottom: 6px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 4px; color: var(--muted);
+  }
+  .backfill progress { flex: 1; max-width: 24em; height: 8px; accent-color: var(--accent); }
+  /* every row is --row-h high (viewer.js reads it) */
+  .sta, .chan { height: var(--row-h); display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+  .sta { gap: 4px; padding: 0 10px 0 6px; cursor: pointer; }
+  .sta:hover, .chan:hover { background: var(--hover); }
+  .sta .twisty { border: 0; background: none; padding: 0; width: 16px; color: var(--muted); }
+  .sta .name { margin-right: auto; }
+  .sta .badge { font-variant-numeric: tabular-nums; }
+  .chan { gap: 6px; padding: 0 10px 0 36px; cursor: pointer; }
+  .chan .fmt { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .chan .label { font-size: 11px; padding: 0 5px; border-radius: 3px; background: var(--chip-bg); color: var(--chip-text); cursor: help; }
+  .chan.stale { color: var(--muted); }
+  .addsource {
+    flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px;
+    border: 1px dashed var(--line); border-radius: 10px; background: none; color: var(--muted);
+  }
+  .addsource:hover { color: var(--accent); border-color: var(--accent); background: var(--panel); }
+  .sidefoot {
+    display: flex; gap: 8px; align-items: center; padding: 10px 12px;
+    background: var(--panel); border-top: 1px solid var(--line);
+  }
+  #selcount { color: var(--muted); margin-right: auto; font-variant-numeric: tabular-nums; }
+  #selcount.many { color: var(--warn); }
+  #apply { padding: 5px 18px; border-radius: 6px; }
+  /* a server's menu */
+  #cardmenu {
+    position: fixed; z-index: 30; min-width: 200px; padding: 4px; display: flex; flex-direction: column;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px var(--shadow);
+  }
+  #cardmenu[hidden] { display: none; }
+  #cardmenu > button, #cardmenu > label {
+    display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 10px;
+    border: 0; border-radius: 5px; background: none; color: var(--text); cursor: pointer;
+  }
+  #cardmenu > button:hover, #cardmenu > label:hover { background: var(--hover); }
+  #cardmenu > button.danger { color: var(--err); }
+  #cardmenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+  /* the arrow on the panel's edge that slides it in and out */
+  #sidehandle {
+    position: fixed; z-index: 15; top: 50%; left: calc(var(--side-w) - 1px); transform: translateY(-50%);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    width: 18px; min-height: 56px; padding: 6px 0; border: 1px solid var(--line); border-left: 0;
+    border-radius: 0 10px 10px 0; background: var(--handle-bg); color: var(--muted);
+    box-shadow: 2px 0 8px var(--card-shadow); transition: left .18s ease;
+  }
+  #sidehandle:hover { color: var(--accent); }
+  #sidehandle svg { width: 12px; height: 12px; stroke-width: 2.2; transition: transform .18s ease; }
+  body:not(.side-shown) #sidehandle { left: 0; }
+  body:not(.side-shown) #sidehandle svg { transform: rotate(180deg); }
+  #sidecount { font-size: 10px; font-weight: 600; color: var(--accent); writing-mode: vertical-rl; font-variant-numeric: tabular-nums; }
+  body.side-shown #sidecount, #sidecount:empty { display: none; }
+  @media (prefers-reduced-motion: reduce) {
+    aside, body.side-shown aside, #sidehandle, #sidehandle svg, .card, .cardtoggle .chev, #stationbox summary .chev { transition: none; }
+    .dot.live { animation: none; }
+  }
+
+  main { grid-area: main; min-width: 0; min-height: 0; overflow: auto; padding: 8px 12px; }
+  main .placeholder { color: var(--muted); margin: 40px auto; max-width: 34em; text-align: center; }
+  /* the tabs, in the header: Waveforms, then the helicorders opened. The
+     strip reaches over the header's rule, so the tab shown covers it and
+     opens onto the view below */
+  .tabs {
+    flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 2px; padding: 4px 4px 0;
+    margin-bottom: -1px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+  }
+  .tabs > button, .tabs .tab {
+    flex: none; display: flex; align-items: center; border: 1px solid transparent; border-bottom: 0;
+    border-radius: 6px 6px 0 0; background: none;
+  }
+  .tabs > button { padding: 6px 12px; }
+  .tabs button { color: var(--muted); white-space: nowrap; }
+  .tabs .tab button { border: 0; background: none; }
+  .tabs .tab button[role=tab] { padding: 6px 4px 6px 12px; }
+  .tabs .tab button.close { padding: 4px 8px 4px 2px; }
+  .tabs button:hover { color: var(--text); }
+  .tabs > button[aria-selected=true], .tabs .tab:has([aria-selected=true]) {
+    background: var(--bg); border-color: var(--line);
+  }
+  .tabs [aria-selected=true] { color: var(--text); }
+  /* the Waveforms tab stays put while the helicorder tabs scroll sideways,
+     drawing the header's rule under it when not shown */
+  .tabs > button:first-child {
+    position: sticky; left: 0; z-index: 1; background: var(--panel); box-shadow: inset 0 -1px var(--line);
+  }
+  .tabs > button:first-child[aria-selected=true] { background: var(--bg); box-shadow: none; }
+  .tabs [role=tab].heli::before { content: "◎ "; color: var(--muted); }
+  /* the Waveforms view's bar and the traces' history progress, kept in view */
+  .viewhead { position: sticky; top: 0; z-index: 3; background: var(--bg); display: flow-root; }
+  .viewhead[hidden] { display: none; }
+  /* a view's controls, at its top: the same for the traces and a helicorder */
+  .viewbar {
+    display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; min-height: 32px;
+    margin-bottom: 6px; color: var(--muted);
+  }
+  .viewbar label { display: flex; gap: 6px; align-items: center; }
+  .viewbar .when { margin-left: auto; min-width: 0; font-variant-numeric: tabular-nums; }
+  #source { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* a helicorder: lib/helicorder.js draws in .helibox; viewer.js sets the height */
+  #heli { display: flex; flex-direction: column; min-height: 240px; }
+  #heli[hidden] { display: none; }
+  .helibar .title { color: var(--text); font-weight: 600; }
+  .helibar .history { display: flex; gap: 6px; align-items: center; }
+  .helibar .history[hidden] { display: none; }
+  .helibar .gain { display: flex; gap: 4px; align-items: center; }
+  .helibar .gainval { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; }
+  .helibox { flex: 1; min-height: 0; background: var(--plot-bg); }
+  /* a closer look at the time selected on a helicorder: lib/helicorder.js
+     draws in .zoombox */
+  dialog.zoom {
+    position: fixed; z-index: 15; inset: auto; left: 50%; top: 8px; transform: translateX(-50%); /* viewer.js places it */
+    width: min(960px, calc(100vw - 16px)); margin: 0; padding: 8px 10px 10px;
+    display: flex; flex-direction: column; gap: 4px;
+    background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 8px 28px var(--shadow);
+  }
+  dialog.zoom:not([open]) { display: none; }
+  .zoombar { margin-bottom: 0; gap: 6px 10px; padding-right: 36px; }
+  .zoombar .title { color: var(--text); font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+  .zoombar .nav { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .zoombar .range { font-variant-numeric: tabular-nums; min-width: 0; text-align: center; }
+  .zoombar .close { position: absolute; top: 6px; right: 6px; }
+  .zoombar .prev, .zoombar .next { flex: none; padding: 2px 8px; }
+  .zoombox { height: min(320px, 50vh); background: var(--plot-bg); }
+  .zoomfoot { display: flex; gap: 10px; min-height: 1.4em; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .zoomfoot .status { display: flex; gap: 6px; align-items: center; }
+  .zoomfoot .readout { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Help and documentation, opened from the settings (or the ? key) */
+  dialog#help {
+    width: min(760px, calc(100vw - 16px)); max-height: min(85dvh, 900px); padding: 0;
+    flex-direction: column; overflow: hidden;
+    background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 12px 36px var(--shadow);
+  }
+  dialog#help[open] { display: flex; }
+  dialog#help::backdrop { background: var(--shadow); }
+  #help .helphead { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }
+  #help .helphead .row { display: flex; align-items: center; gap: 8px; }
+  #help h2 { margin: 0; font-size: 17px; }
+  #help .helphead .close { margin-left: auto; }
+  #help nav { display: flex; flex-wrap: wrap; gap: 6px; }
+  #help nav a {
+    font-size: 12px; padding: 2px 10px; border: 1px solid var(--chip-line); border-radius: 999px;
+    background: var(--chip-bg); color: var(--chip-text); text-decoration: none;
+  }
+  #help nav a:hover { border-color: var(--accent); }
+  #helpbody { flex: 1; min-height: 0; overflow: auto; padding: 4px 18px 18px; line-height: 1.5; outline: none; }
+  #helpbody section { scroll-margin-top: 8px; }
+  #helpbody h3 { margin: 18px 0 6px; font-size: 15px; }
+  #helpbody p, #helpbody ul, #helpbody dl { margin: 6px 0; }
+  #helpbody ul { padding-left: 20px; }
+  #helpbody li { margin: 3px 0; }
+  #helpbody code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 0 3px;
+    border-radius: 3px; background: var(--hover); }
+  #helpbody kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 0 5px;
+    border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--field); }
+  #helpbody dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; }
+  #helpbody dt { white-space: nowrap; }
+  #helpbody dd { margin: 0; }
+  #helpbody .muted { color: var(--muted); }
+  #helpopen { display: flex; align-items: center; justify-content: center; gap: 6px; }
+  /* traces: canvases drawn by lib/plot.js */
+  /* Auto fits --trace-h to the screen between --trace-min (S) and --trace-max (XL);
+     viewer.js reads these and the named sizes, --trace-s to --trace-xl */
+  #traces { position: relative; --trace-s: 60px; --trace-m: 100px; --trace-l: 160px; --trace-xl: 240px;
+    --trace-h: var(--trace-s); --trace-min: var(--trace-s); --trace-max: var(--trace-xl); }
+  #traces.h-m { --trace-h: var(--trace-m); }
+  #traces.h-l { --trace-h: var(--trace-l); }
+  #traces.h-xl { --trace-h: var(--trace-xl); }
+  .trace { position: relative; margin-bottom: 2px; }
+  .trace .box { touch-action: pan-y; }
+  .trace canvas { display: block; }
+  .trace canvas.spec { width: 100%; height: var(--trace-h); touch-action: pan-y; }
+  /* the plot area's frame, under the tiles */
+  .trace .plot { box-shadow: inset 0 0 0 1px var(--line); background: var(--plot-bg); }
+  .trace .slide { will-change: transform; }
+  .trace .title {
+    font: 11px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text);
+    padding: 0 4px; border-radius: 3px; background: var(--veil); white-space: nowrap;
+  }
+  /* the filter can't apply at the stream's sample rate */
+  .trace .title.unfiltered::after { content: " · unfiltered"; color: var(--muted); }
+  #traces .axis { height: 32px; position: sticky; bottom: 0; z-index: 1; background: var(--bg); }
+  #traces .axis .when {
+    font: 11px/12px system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--muted);
+    text-align: right; white-space: pre;
+  }
+  /* paused: drag to pan, wheel or pinch to zoom, double-click for live */
+  #traces.paused .trace .box, #traces.paused .trace canvas.spec { touch-action: none; cursor: grab; }
+  #traces.paused.dragging .trace .box, #traces.paused.dragging .trace canvas.spec { cursor: grabbing; }
+  #traces .crosshair {
+    position: absolute; top: 0; bottom: 0; left: 0; width: 0; pointer-events: none;
+    border-left: 1px solid rgba(207, 34, 46, .55);
+  }
+  #traces .readout {
+    position: absolute; top: 0; left: 0; z-index: 2; pointer-events: none; white-space: pre;
+    font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    padding: 3px 6px; background: var(--readout-bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px;
+    box-shadow: 0 2px 6px var(--shadow);
+  }
+  /* the spectrogram and helicorder buttons, in the plot's right margin */
+  .trace .tools {
+    position: absolute; top: 0; right: 0; width: 32px; display: flex; flex-direction: column;
+    align-items: flex-end; gap: 6px; /* two 20px buttons fit the 48px phone minimum */
+  }
+  .trace .tools button {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; padding: 0; font-size: 13px; line-height: 18px; color: var(--muted); opacity: .6;
+  }
+  .trace .tools svg { width: 14px; height: 14px; stroke-width: 1.5; }
+  .trace .tools svg.fill { fill: currentColor; stroke: none; }
+  .trace:hover .tools button, .trace .tools button.on { opacity: 1; }
+  .trace .tools button.on { background: var(--chip-bg); border-color: var(--chip-line); color: var(--chip-text); }
+
+  footer {
+    grid-area: foot; display: flex; gap: 18px; padding: 4px 14px; font-size: 12px;
+    color: var(--muted); background: var(--panel); border-top: 1px solid var(--line);
+  }
+  #message.err { color: var(--err); }
+  footer { flex-wrap: wrap; gap: 2px 18px; }
+  /* the page's name, linked to its repository, and version (viewer.js) */
+  .about a { color: inherit; }
+  #settings .about { margin-top: auto; padding-top: 8px; font-size: 12px; color: var(--muted); text-align: center; }
+
+  /* the Data sources panel, hidden: its column goes once it has slid away
+     (viewer.js), so the traces are resized once rather than every frame */
+  body:not(.side-open) { grid-template-columns: 0 1fr; }
+  body:not(.side-open) aside { display: none; }
+  /* room for the handle at the left edge */
+  body:not(.side-shown) main { padding-left: 24px; }
+
+  /* phones: one column, the Data sources panel a drawer over the traces, and
+     no title */
+  @media (max-width: 760px) {
+    body, body:not(.side-open) {
+      grid-template-columns: 1fr; grid-template-areas: "top" "main" "foot";
+    }
+    header .brand { display: none; }
+    header .gear { padding: 0 6px; }
+    body:not(.side-open) aside { display: flex; }
+    aside {
+      position: fixed; z-index: 10; top: var(--header-h); bottom: 0; left: 0;
+      width: min(100%, 420px); border-right: 1px solid var(--line);
+      box-shadow: 4px 0 16px var(--shadow);
+    }
+    #sideclose { display: inline-flex; }
+    body.side-shown #sidehandle { display: none; }
+    main { padding: 6px; }
+    #traces { --trace-s: 48px; --trace-m: 80px; --trace-l: 128px; --trace-xl: 192px; }
+    dialog#help { width: 100vw; max-width: none; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
+    #helpbody { padding: 4px 14px 18px; }
+    #helpbody dl { grid-template-columns: 1fr; gap: 0; }
+    #helpbody dd { margin-bottom: 6px; }
+  }
+
+  /* touch screens: rows and controls big enough to tap */
+  @media (pointer: coarse) {
+    :root { --row-h: 36px; }
+    button { min-height: 36px; }
+    .sta .twisty { min-height: 0; width: 28px; align-self: stretch; }
+    .trace .tools button { min-height: 0; line-height: 21px; }
+    .sta input, .chan input, #settings input[type=checkbox], aside input[type=checkbox] {
+      width: 18px; height: 18px;
+    }
+    .chan { padding-left: 42px; }
+    button.icon { width: 36px; height: 36px; }
+    #sidehandle { width: 24px; min-height: 64px; }
+    input[type=text], input[type=password], input[type=number], select { font-size: 16px; }
+  }
+  @media (hover: none) {
+    .trace .tools button { opacity: 1; }
+  }
+</style>
+<!-- a site's own styling, when there is an rtstreamviewer.css beside the page -->
+<link rel="stylesheet" href="rtstreamviewer.css">
+</head>
+<body class="side-open side-shown">
+<header>
+  <div class="brand">
+    <img id="logo" class="logo" src="icon.svg" alt="" width="24" height="24">
+    <h1>Real time stream viewer</h1>
+  </div>
+  <div id="tabs" class="tabs" role="tablist" aria-label="Views"></div>
+  <div class="gear">
+    <button id="settingstoggle" aria-controls="settings" aria-expanded="false" title="Settings (])" aria-label="Settings">⚙</button>
+  </div>
+</header>
+
+<div id="settings" role="dialog" aria-label="Settings">
+  <button id="copylink" type="button" title="Copy a link to this view, to bookmark or share it">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+      <path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>
+    Copy link to share this view</button>
+  <div id="linknote" class="note" aria-live="polite"></div>
+  <hr>
+  <fieldset id="theme" class="seg">
+    <legend>Theme</legend>
+    <label><input type="radio" name="theme" value="light">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      Light</label>
+    <label><input type="radio" name="theme" value="dark">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>
+      Dark</label>
+    <label title="Follow the device's light or dark preference"><input type="radio" name="theme" value="system" checked>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>
+      Device</label>
+  </fieldset>
+  <fieldset id="colors">
+    <legend>Trace colours</legend>
+    <!-- a tile for each palette in --palettes, made by viewer.js -->
+  </fieldset>
+  <label title="Draw every trace in the palette's first colour; off, the traces take its colours in turn (helicorder lines always do)">
+    <input id="onecolor" type="checkbox" checked> One colour for all waveforms</label>
+  <hr>
+  <label title="Remove the mean of the data in view from each trace"><input id="demean" type="checkbox"> Demean</label>
+  <label title="Remove the best-fit line through the data in view from each trace (which removes the mean too)">
+    <input id="detrend" type="checkbox"> Detrend</label>
+  <label title="Scale each trace on its own instead of sharing one amplitude scale">
+    <input id="individual" type="checkbox" checked> Per-waveform scale</label>
+  <label title="Move the traces continuously instead of a pixel at a time; this takes more CPU">
+    <input id="smooth" type="checkbox"> Smoothing</label>
+  <label title="Trail the clock by how late data arrives, so new data is in place before it scrolls into view">
+    <input id="delay" type="checkbox"> Delay</label>
+  <label title="Show a line across the traces at the pointer, with the UTC time and the sample value of the trace under it (on a touch screen, touch and hold)">
+    <input id="readout" type="checkbox"> Readout</label>
+  <hr>
+  <label title="Mark the predicted first P and first S arrivals of recent earthquakes on the traces, from the event service and the stations' coordinates from each server's station service">
+    <input id="phases" type="checkbox"> Phase arrivals</label>
+  <div class="note">Station coordinates come from each server's station service, set on its card in Data sources.</div>
+  <label class="stack" title="Earthquakes: a GeoJSON feed, or an fdsnws-event service (a URL with /fdsnws/event/ in its path), asked while Phase arrivals is on">Event service
+    <span class="svc"><input id="eventws" type="text" spellcheck="false"
+      aria-label="Event service"><select id="eventwss" title="Well-known event services" aria-label="Well-known event services">
+        <option value="" selected hidden></option>
+        <option value="https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson">USGS, past day (GeoJSON)</option>
+      </select></span></label>
+  <div id="eventnote" class="note" aria-live="polite"></div>
+  <label class="field" title="How often the events are asked for again while Phase arrivals is on (at least 60 seconds)">Event refresh
+    <span><input id="eventrefresh" type="number" min="60" max="86400" step="10" value="60"> s</span></label>
+  <fieldset id="eventrule" title="Which events are marked at each station, by its distance from it: the smallest magnitude within each distance (the smallest of all is also what an fdsnws-event service is asked for)">
+    <legend>Marked at each station</legend>
+    <label>Within <input id="eventdist1" type="number" min="0" max="180" step="0.5" value="2"
+      aria-label="Distance of the nearest band, degrees"> °</label>
+    <label>from M <input id="eventmag1" type="number" step="0.1" value="2.5"
+      aria-label="Smallest magnitude marked within the nearest band"></label>
+    <label>Within <input id="eventdist2" type="number" min="0" max="180" step="0.5" value="20"
+      aria-label="Distance of the middle band, degrees"> °</label>
+    <label>from M <input id="eventmag2" type="number" step="0.1" value="4"
+      aria-label="Smallest magnitude marked within the middle band"></label>
+    <span>Beyond <span id="eventbeyond">20</span> °</span>
+    <label>from M <input id="eventmag3" type="number" step="0.1" value="5"
+      aria-label="Smallest magnitude marked beyond the middle band"></label>
+  </fieldset>
+  <hr>
+  <div class="links">
+    <button id="helpopen" type="button" title="Help and documentation (?)" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>
+        <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg>
+      Help and documentation</button>
+  </div>
+  <div class="links">
+    <button id="resetview" type="button" title="Forget this view's changes and start again from the defaults">Reset view</button>
+  </div>
+  <div class="about"></div>
+</div>
+
+<!-- Help and documentation: kept in the page, so it needs no other file and
+     loads nothing. Keep it in step with README.md's Use section. -->
+<dialog id="help" aria-labelledby="helptitle">
+  <div class="helphead">
+    <div class="row">
+      <h2 id="helptitle">Help and documentation</h2>
+      <button id="helpclose" class="close icon" type="button" title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+    <nav id="helpnav" aria-label="Contents">
+      <a href="#help-overview">Overview</a>
+      <a href="#help-sources">Data sources</a>
+      <a href="#help-waveforms">Waveforms</a>
+      <a href="#help-spectro">Spectrograms</a>
+      <a href="#help-heli">Helicorders</a>
+      <a href="#help-phases">Phase arrivals</a>
+      <a href="#help-settings">Settings</a>
+      <a href="#help-share">Sharing a view</a>
+      <a href="#help-keys">Keys and touch</a>
+      <a href="#help-status">Status bar</a>
+    </nav>
+  </div>
+  <div id="helpbody" tabindex="-1">
+    <section id="help-overview">
+      <h3>Overview</h3>
+      <p>This page shows seismic data streams from one or more SeedLink servers in near real
+        time. Choose streams from the servers' lists and the page draws the recent history
+        of each, then scrolls as new data arrives. It can also show spectrograms,
+        drum-style helicorders and the predicted P and S arrivals of recent earthquakes.</p>
+      <p>The page has four parts:</p>
+      <ul>
+        <li><b>Data sources</b>, the panel on the left: a card for each server, with its
+          list of streams.</li>
+        <li>The <b>tabs</b> in the header: <b>Waveforms</b>, the traces, then a tab for
+          each helicorder opened.</li>
+        <li>The <b>view</b> in the middle, with its controls in a bar at its top.</li>
+        <li>The <b>status bar</b> at the bottom. The <b>⚙</b> button at the right of the
+          header opens the settings.</li>
+      </ul>
+      <p>To start, open a server's card, tick the streams to watch, and press <b>View</b>
+        at the foot of the panel.</p>
+      <p class="muted">The page speaks SeedLink over WebSocket: version 4 when the server
+        offers it, version 3 otherwise. It decodes miniSEED 2 and 3. It loads nothing from
+        other sites unless <b>Phase arrivals</b> is on or a station service elsewhere is
+        chosen.</p>
+    </section>
+
+    <section id="help-sources">
+      <h3>Data sources</h3>
+      <ul>
+        <li><b>Server cards.</b> Each card's head shows a status dot (green and pulsing
+          while streaming, amber while connecting, red on an error), the name the server
+          reports over its host, the SeedLink version, and how many of its streams are
+          selected. Click a card to open it; one card is open at a time.</li>
+        <li><b>Add server</b> adds a card. Type a WebSocket address (<code>ws://</code> or
+          <code>wss://</code>), or pick <b>This server</b> or a well-known server, and press
+          <b>Connect</b>. Streams selected on any number of servers are viewed together;
+          with more than one server, each trace is named with its server's host.</li>
+        <li><b>The ⋯ menu</b> on a card:
+          <ul>
+            <li><b>Change address…</b> points the card at another server.</li>
+            <li><b>Credentials…</b> takes a user and password, or a token alone. They are
+              kept only while the page is open, never in a link.</li>
+            <li><b>Use SeedLink v3</b> uses version 3 even when the server offers 4.</li>
+            <li><b>Refresh stream list</b> asks the server for its list again.</li>
+            <li><b>Remove server</b> removes the card and its traces; the other servers
+              keep streaming.</li>
+          </ul>
+          A server that can't be reached says why on its card, with <b>Try again</b>.</li>
+        <li><b>Filter the list</b> with a pattern on <code>NET_STA_LOC_B_S_SS</code>, such
+          as <code>II_PFO</code> or <code>*_B_H_Z</code>. Separate several patterns with
+          spaces or commas, or start a regular expression with <code>~</code>.
+          <b>Select shown</b> ticks every stream the filter shows, and <b>Clear</b>
+          unticks the server's streams.</li>
+        <li><b>Idle streams</b>, with no data in the last 10 minutes, are greyed out.
+          <b>Hide idle</b> hides them, except those selected.</li>
+        <li><b>Labeled copies</b> of a stream, such as small low-latency packets, are
+          listed under the same channel with a tag such as <b>LL</b>; hover over the tag
+          for the server's description. In the filter they are
+          <code>NET_STA_LOC_B_S_SS:LABEL</code>, so <code>*:LL</code> matches every LL
+          copy. They need SeedLink v4 and a server that lists them.</li>
+        <li><b>Station service (optional)</b> is the fdsnws-station service that gives
+          the channels' coordinates and details. Streaming doesn't need it. It is used
+          for phase arrivals and for the details shown when hovering over a trace's
+          name.</li>
+        <li><b>View</b>, at the foot of the panel, views the streams selected on every
+          server. Pressing it again after changing the selection keeps the streams still
+          selected, with their data, spectrograms and helicorders. The count beside it
+          turns amber above 500 streams: each stream held takes about 0.5 MB of
+          memory.</li>
+        <li><b>The arrow</b> on the panel's edge (or <kbd>[</kbd>) hides the panel and
+          shows it again. While it is hidden, the arrow shows the count of streams
+          selected. On a phone the panel is a drawer over the traces. It closes on
+          <b>View</b>, on a tap on the traces, or on Esc.</li>
+      </ul>
+    </section>
+
+    <section id="help-waveforms">
+      <h3>Waveforms</h3>
+      <p>Each trace is labeled with its FDSN source ID, for example
+        <code>FDSN:IU_ANMO_00_B_H_Z</code>, in its upper left. The bar above the traces
+        holds their controls:</p>
+      <ul>
+        <li><b>Time range</b>, from 1 minute to 3 hours, is how much history is shown.
+          Shortening it trims the traces at once. Lengthening it keeps them shown while
+          the longer history loads.</li>
+        <li><b>Plot height</b>: <b>Auto</b> fits the traces to the screen, between S and
+          XL, and scrolls when they would be smaller than S. <b>S</b>, <b>M</b>,
+          <b>L</b> and <b>XL</b> are fixed heights. At Auto the select shows the
+          nearest of them, as in <b>Auto (M)</b>.</li>
+        <li><b>Filter</b> applies a causal 4th-order Butterworth filter to every trace:
+          <b>HP 0.1 Hz</b> (removes drift), <b>HP 1 Hz</b> (above the ocean microseisms),
+          <b>LP 0.1 Hz</b> (long periods), <b>BP 0.02–0.1 Hz</b> (surface waves of
+          distant earthquakes), <b>BP 0.5–2 Hz</b> (teleseismic P) or <b>BP 1–10 Hz</b>
+          (local and regional earthquakes). The recorded samples are kept, so a change
+          applies at once to all the data shown, and <b>None</b> shows them as recorded
+          again. A trace whose sample rate is too low for the filter is shown as
+          recorded and marked <b>unfiltered</b>.</li>
+        <li><b>Spectrograms</b> adds a spectrogram strip under every trace (see
+          <a href="#help-spectro">Spectrograms</a>).</li>
+        <li><b>Pause scrolling</b> holds the view while data keeps arriving. While it is
+          paused, drag to pan, and zoom with the mouse wheel or a pinch. <b>Resume</b>, or
+          a double-click on the traces, returns to live.</li>
+      </ul>
+      <p>Two buttons to the right of each trace toggle its own <b>spectrogram</b> (a
+        small heat map) and open its <b>helicorder</b> (two lines of trace).</p>
+      <p>While the history loads, a bar above the traces shows how far the streams have
+        filled. The time axis shows local time, labeled with its zone, over UTC; the
+        first tick of a new day shows the date. After a lost connection the page
+        reconnects by itself and carries on from the last packet received.</p>
+    </section>
+
+    <section id="help-spectro">
+      <h3>Spectrograms</h3>
+      <p>A spectrogram strip, as tall as its trace, shows frequency from 0 Hz up to the
+        Nyquist frequency over time. Its colour range follows the trace's own levels, and
+        gaps in the data are blank. <b>Spectrograms</b> in the bar turns on a strip for
+        every trace; the spectrogram button on a trace turns its own on or off. A strip
+        fills at once from the history already loaded. Spectrograms always show the
+        recorded data, unfiltered.</p>
+    </section>
+
+    <section id="help-heli">
+      <h3>Helicorders</h3>
+      <p>The helicorder button to the right of a trace opens that stream's helicorder in
+        a tab in the header. <b>×</b> on the tab closes it, and <b>Waveforms</b> returns
+        to the traces. The arrow keys move between the tabs.</p>
+      <p>A helicorder is drawn like a drum recorder: a stack of lines, each a fixed
+        stretch of time, oldest at the top and the newest, still filling, at the bottom.
+        Each line is labeled with its start time, local on the left and UTC on the
+        right. When opened, it shows the history the traces hold at once, then asks the
+        server for the rest of its span ("Loading history…"). It keeps filling while
+        other tabs are shown.</p>
+      <ul>
+        <li><b>Span</b> (1 to 24 hours) is how much time it shows, and <b>Lines</b>
+          (5 minutes to an hour) the time each line covers.</li>
+        <li><b>Filter</b> offers the same choices as the traces'. Because a helicorder
+          filters its data as it loads, a new filter loads the helicorder again.</li>
+        <li><b>−</b> and <b>+</b> change the gain; <b>Auto</b> scales the typical line to
+          fit its spacing.</li>
+        <li><b>A closer look:</b> click a line to see two minutes around that time at full
+          resolution, or drag along the lines to choose up to an hour. The selection opens
+          in a panel over the helicorder, showing the time and value under the pointer.
+          <b>◀</b> and <b>▶</b> step by the length shown, and its own <b>Filter</b>
+          changes only what it shows. Esc, <b>✕</b> or a press elsewhere closes it.</li>
+      </ul>
+    </section>
+
+    <section id="help-phases">
+      <h3>Phase arrivals</h3>
+      <p><b>Phase arrivals</b>, in the settings, marks the predicted arrivals of recent
+        earthquakes. A red line labeled <b>P</b> marks the first P, and a green line
+        labeled <b>S</b> the first S (ak135 model). They appear on the traces, as ticks
+        on helicorder lines, and in a helicorder's closer look. With <b>Readout</b> on,
+        hovering over a mark names the event, its origin time, distance and depth.</p>
+      <ul>
+        <li>It needs each server's <b>station service</b> (on its card in Data sources)
+          for the stations' coordinates.</li>
+        <li><b>Event service</b> gives the earthquakes: a GeoJSON feed (by default USGS's
+          past day) or an fdsnws-event service. A line under it says what it returned or
+          why it failed.</li>
+        <li><b>Event refresh</b> is how often the events are asked for again, at least
+          every 60 seconds.</li>
+        <li><b>Marked at each station</b> sets how large an event must be at each
+          distance to be marked. By default that is magnitude 2.5 within 2°, 4 within
+          20°, and 5 beyond.</li>
+      </ul>
+    </section>
+
+    <section id="help-settings">
+      <h3>Settings</h3>
+      <p>The <b>⚙</b> button (or <kbd>]</kbd>) opens the settings. Changes apply at once,
+        without reconnecting.</p>
+      <ul>
+        <li><b>Copy link to share this view</b> copies a link to the view. Where the
+          browser refuses the clipboard, the link is shown to copy by hand.</li>
+        <li><b>Theme</b>: Light, Dark, or Device to follow the device's preference.</li>
+        <li><b>Trace colours</b> chooses a palette for the waveforms and helicorder
+          lines. <b>Viridis</b> is easy to tell apart with the common colour vision
+          deficiencies.</li>
+        <li><b>One colour for all waveforms</b> draws every trace in the palette's first
+          colour. When it is off, the traces take its colours in turn.</li>
+        <li><b>Demean</b> removes the mean of the data in view from each trace.
+          <b>Detrend</b> removes the best-fit line, and with it the mean.</li>
+        <li><b>Per-waveform scale</b> gives each trace its own amplitude scale. When it is
+          off, the traces share the largest range.</li>
+        <li><b>Smoothing</b> moves the traces continuously rather than a pixel at a time,
+          at some cost in CPU.</li>
+        <li><b>Delay</b> trails the clock by about as long as data takes to arrive, so new
+          data is already drawn when it scrolls into view.</li>
+        <li><b>Readout</b> shows a line across the traces at the pointer, with the local
+          and UTC time and the sample value there. On a touch screen, touch and
+          hold.</li>
+        <li><b>Phase arrivals</b> and its services: see
+          <a href="#help-phases">Phase arrivals</a>.</li>
+        <li><b>Help and documentation</b> (or <kbd>?</kbd>) opens this page.</li>
+        <li><b>Reset view</b> forgets the changes the browser kept and starts again from
+          the defaults.</li>
+      </ul>
+    </section>
+
+    <section id="help-share">
+      <h3>Sharing and remembering a view</h3>
+      <p>The browser keeps the view: the servers, the streams selected, the helicorders
+        open and the settings. A reload brings it back. <b>Copy link</b> makes a link
+        that opens this view anywhere, to bookmark or share. A link replaces the view the
+        browser kept. Credentials are never put in a link.</p>
+      <p class="muted">A link's parameters (<code>server</code>, <code>streams</code>,
+        <code>depth</code> and others) can also be written by hand. The site's operator
+        can set the view the page opens with. The rtstreamviewer README
+        lists both.</p>
+    </section>
+
+    <section id="help-keys">
+      <h3>Keys and touch</h3>
+      <dl>
+        <dt><kbd>[</kbd></dt><dd>Hide or show the Data sources panel</dd>
+        <dt><kbd>]</kbd></dt><dd>Open or close the settings</dd>
+        <dt><kbd>?</kbd></dt><dd>Open this help</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Close what is open: this help, a closer look, a
+          menu, the settings, or the panel on a phone</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Move between the tabs, when a tab has
+          focus</dd>
+        <dt>Drag, wheel, pinch</dt><dd>Pan and zoom the paused traces</dd>
+        <dt>Double-click</dt><dd>Return the paused traces to live</dd>
+        <dt>Touch and hold</dt><dd>The readout, on a touch screen</dd>
+      </dl>
+      <p>On touch screens the list's rows and the buttons are larger.</p>
+    </section>
+
+    <section id="help-status">
+      <h3>Status bar</h3>
+      <p>The status bar at the bottom shows the overall state. It reads <b>Connected</b>
+        once a server answers, then <b>Connecting</b>, <b>Loading history</b> and
+        <b>Streaming</b> once streams are viewed; on a problem it shows <b>Error</b> or
+        the reason. Messages, such as patterns that matched nothing, appear beside it.
+        At the right are the packets and data received, the servers and connections in
+        use, how long ago the last packet came, and the page's name and version, linked
+        to its source repository (also at the bottom of the settings).</p>
+    </section>
+  </div>
+</dialog>
+
+<aside id="side" aria-label="Data sources">
+  <div class="sidehead">
+    <h2>Data sources</h2>
+    <button id="sideclose" class="icon" aria-label="Hide the data sources" title="Hide the data sources">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
+  </div>
+  <div id="cards"></div>
+  <div class="sidefoot">
+    <span id="selcount">0 selected</span>
+    <button id="apply" class="primary" disabled title="View the streams selected on every server">View</button>
+  </div>
+  <!-- the open card's body, moved into it by viewer.js; kept here when no card is open -->
+  <div id="bodyhome" hidden>
+    <div id="cardbody">
+      <div id="addrshow" class="addrshow">
+        <span id="addrtext"></span>
+        <button id="addredit" class="icon" type="button" title="Change the address" aria-label="Change the address">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3.5l2 2L6 12H4v-2z"/></svg></button>
+      </div>
+      <form id="addrform" hidden>
+        <label class="lbl" for="addr">Server address</label>
+        <div class="addrrow">
+          <input id="addr" type="text" spellcheck="false" autocomplete="url" placeholder="wss://host/seedlink"
+                 title="WebSocket URL of a SeedLink server, e.g. wss://host/seedlink">
+          <button class="primary" type="submit">Connect</button>
+        </div>
+        <div id="addrsuggest" class="suggest"></div>
+        <div class="addrfoot">
+          <span class="hint">SeedLink over WebSocket: ws:// or wss://</span>
+          <button id="addrcancel" class="link" type="button">Cancel</button>
+        </div>
+      </form>
+      <form id="authbox" hidden>
+        <input id="user" type="text" placeholder="User (blank for a token)" autocomplete="username" aria-label="User">
+        <input id="pass" type="password" placeholder="Password or token" autocomplete="current-password" aria-label="Password or token">
+        <div class="row">
+          <span class="hint">For SeedLink AUTH; never put in the URL</span>
+          <button type="submit">Sign in</button>
+        </div>
+      </form>
+      <details id="stationbox">
+        <summary>
+          <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+          Station service <span class="opt">(optional)</span><span id="stationsum" class="val"></span>
+        </summary>
+        <form id="stationform">
+          <input id="stationws" type="text" spellcheck="false" placeholder="None" aria-label="Station service"
+                 title="fdsnws-station service, or a host or base URL completed to its query path">
+          <div id="stationsuggest" class="suggest"></div>
+          <span class="hint">Channel coordinates and details, for phase arrivals and the trace names' tooltips. Not needed for streaming.</span>
+          <div id="stationnote" class="note" aria-live="polite"></div>
+        </form>
+      </details>
+      <div class="tools">
+        <input id="filter" type="search" spellcheck="false" autocomplete="off"
+               placeholder="Filter: II_PFO, *_B_H_Z, *:LL, ~regex" title="Glob on NET_STA_LOC_B_S_SS (labeled copies also as NET_STA_LOC_B_S_SS:LABEL), or a regular expression after ~">
+        <div class="row">
+          <button id="selvisible" class="link" title="Select every stream that matches the filter">Select shown</button>
+          <button id="selnone" class="link" title="Select none of this server's streams">Clear</button>
+          <label class="idle" title="Hide streams with no data in the last 10 minutes (selected streams stay listed)"><input id="hidestale" type="checkbox"> Hide idle</label>
+        </div>
+      </div>
+      <div id="streamlist"></div>
+    </div>
+  </div>
+</aside>
+<button id="sidehandle" aria-controls="side" aria-expanded="true" title="Show or hide the data sources ([)" aria-label="Show or hide the data sources">
+  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg><span id="sidecount" title="Streams selected"></span>
+</button>
+
+<!-- a server's menu, opened from its card's ⋯ -->
+<div id="cardmenu" role="menu" hidden>
+  <button data-act="edit" role="menuitem">Change address…</button>
+  <button data-act="auth" role="menuitem">Credentials…</button>
+  <label role="menuitemcheckbox" title="Use SeedLink v3 even when the server offers v4"><input id="forcev3" type="checkbox"> Use SeedLink v3</label>
+  <button data-act="refresh" role="menuitem">Refresh stream list</button>
+  <hr>
+  <button data-act="remove" role="menuitem" class="danger">Remove server</button>
+</div>
+
+<!-- a server's card, cloned by viewer.js -->
+<template id="card-template">
+  <section class="card">
+    <div class="cardhead">
+      <button class="cardtoggle" aria-expanded="false">
+        <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+        <span class="num" hidden></span>
+        <span class="dot"></span>
+        <span class="names"><span class="name"></span><span class="sub"></span></span>
+        <span class="ver" hidden></span>
+        <span class="count"></span>
+      </button>
+      <button class="more icon" aria-haspopup="menu" aria-label="Server options" title="Server options">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></svg></button>
+    </div>
+  </section>
+</template>
+
+<main>
+  <!-- the Waveforms view's controls and history progress, kept in view;
+       hidden while a helicorder is shown -->
+  <div id="viewhead" class="viewhead">
+    <div id="wavebar" class="viewbar">
+      <label title="How much time the traces show">Time range
+        <select id="depth">
+          <option value="PT1M">1 min</option>
+          <option value="PT2M">2 min</option>
+          <option value="PT5M" selected>5 min</option>
+          <option value="PT10M">10 min</option>
+          <option value="PT30M">30 min</option>
+          <option value="PT1H">1 hour</option>
+          <option value="PT3H">3 hours</option>
+        </select>
+      </label>
+      <label title="Height of each trace: Auto fits the traces to the screen, between S and XL; the sizes are fixed">Plot height
+        <select id="height">
+          <option value="auto" selected>Auto</option>
+          <option value="s">S</option>
+          <option value="m">M</option>
+          <option value="l">L</option>
+          <option value="xl">XL</option>
+        </select>
+      </label>
+      <label title="Filter the traces (causal 4th-order Butterworth); spectrograms stay unfiltered">Filter
+        <select id="wavefilter"></select>
+      </label>
+      <label title="Show a spectrogram under every trace; the spectrogram button on a trace toggles its own">
+        <input id="spectro" type="checkbox"> Spectrograms</label>
+      <button id="pause" aria-pressed="false"
+              title="Hold the view: then drag to pan, use the wheel or pinch to zoom, and double-click to return to live">Pause scrolling</button>
+      <span id="source" class="when"></span>
+    </div>
+  </div>
+  <div id="display"></div>
+</main>
+
+<!-- a helicorder's pane, cloned by viewer.js -->
+<template id="heli-template">
+  <div id="heli" role="tabpanel" hidden>
+    <div class="helibar viewbar">
+      <span class="title"></span>
+      <span class="history" title="Asking the server for this stream's data over the span" hidden><span class="spinner"></span> Loading history…</span>
+      <label title="How much time the helicorder shows, ending with the current line">Span
+        <select class="span">
+          <option value="PT1H">1 hour</option>
+          <option value="PT6H">6 hours</option>
+          <option value="PT12H">12 hours</option>
+          <option value="PT24H">24 hours</option>
+        </select>
+      </label>
+      <label title="The time each line covers">Lines
+        <select class="line">
+          <option value="PT5M">5 min</option>
+          <option value="PT10M">10 min</option>
+          <option value="PT15M">15 min</option>
+          <option value="PT30M">30 min</option>
+          <option value="PT1H">1 hour</option>
+        </select>
+      </label>
+      <label title="Filter the helicorders as their data loads (causal 4th-order Butterworth); a change loads them again">Filter
+        <select class="filter"></select>
+      </label>
+      <span class="gain" title="Amplitude: Auto scales the typical line to fit its spacing">
+        <button class="down" aria-label="Lower gain">−</button>
+        <span class="gainval"></span>
+        <button class="up" aria-label="Raise gain">+</button>
+        <button class="auto">Auto</button>
+      </span>
+      <span class="when"></span>
+    </div>
+    <div class="helibox"></div>
+    <dialog class="zoom" aria-label="The time selected, at full resolution">
+      <div class="zoombar viewbar">
+        <span class="nav">
+          <button class="prev" title="The same length of time just before" aria-label="Earlier">◀</button>
+          <span class="range"></span>
+          <button class="next" title="The same length of time just after" aria-label="Later">▶</button>
+        </span>
+        <span class="title"></span>
+        <label title="Filter the samples shown (causal 4th-order Butterworth); starts as the helicorder's">Filter
+          <select class="filter"></select>
+        </label>
+        <button class="close icon" title="Close (Esc)" aria-label="Close">✕</button>
+      </div>
+      <div class="zoombox"></div>
+      <div class="zoomfoot">
+        <span class="status"></span>
+        <span class="readout"></span>
+      </div>
+    </dialog>
+  </div>
+</template>
+
+<footer>
+  <span id="state"><span id="dot" class="dot"></span><span id="statetext">Idle</span></span>
+  <span id="message"></span>
+  <span id="stats" style="margin-left:auto"></span>
+  <span class="about"></span>
+</footer>
+
+<!-- The page's modules are loaded with a query that differs on every load,
+     so a browser never runs a cached copy beside newer files (static servers
+     such as python3 -m http.server let browsers cache them for hours). The
+     import map points each module's plain path at its fresh copy, so the
+     modules' own relative imports get them too; it must be in place before
+     any module loads, hence a classic script. lib/worker.js, which sees no
+     import map, gets the query from viewer.js. -->
+<script>
+  (() => {
+    const v = `?v=${Date.now()}`;
+    const modules = ["./lib/seedlink.js", "./lib/plot.js", "./lib/trace.js", "./lib/spectrogram.js", "./lib/helicorder.js", "./lib/fdsn.js", "./lib/traveltime.js", "./lib/defaults.js", "./lib/filter.js"];
+    const map = document.createElement("script");
+    map.type = "importmap";
+    map.textContent = JSON.stringify({ imports: Object.fromEntries(modules.map((m) => [m, m + v])) });
+    document.currentScript.after(map);
+    const fail = (e) => {
+      console.error(e);
+      const m = document.getElementById("message");
+      m.className = "err";
+      m.textContent = location.protocol === "file:"
+        ? "This page must be opened over HTTP, not as a file: browsers do not run its scripts from file:// URLs. Serve it with any web server, for example python3 -m http.server in this directory."
+        : "Could not load the page scripts (viewer.js and lib/). See the browser console.";
+      document.getElementById("dot").className = "dot err";
+      document.getElementById("statetext").textContent = "Error";
+    };
+    // after the import map is parsed
+    setTimeout(() => import(`./viewer.js${v}`).catch(fail));
+  })();
+</script>
+</body>
+</html>

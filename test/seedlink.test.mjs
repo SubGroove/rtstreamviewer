@@ -1,0 +1,525 @@
+// SeedLink framing over a byte stream, and the commands sessions send
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import * as mseed from "../www/lib/mseed.js";
+import {
+  FrameReader,
+  SeedLinkSession,
+  commandsV3,
+  commandsV4,
+  discover,
+  streamPattern,
+  v3Selector,
+  v3Time,
+  v4Time,
+} from "../www/lib/seedlink.js";
+
+const dir = new URL("./data/", import.meta.url);
+const rec2 = new Uint8Array(readFileSync(new URL("reference-testdata-steim2.mseed2", dir))).slice(0, 512);
+const rec3 = new Uint8Array(readFileSync(new URL("reference-testdata-steim2.mseed3", dir))).slice(0, 507);
+const enc = new TextEncoder();
+
+function cat(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+function seFrame(format, seq, station, payload) {
+  const id = enc.encode(station);
+  const h = new Uint8Array(17);
+  const dv = new DataView(h.buffer);
+  h.set(enc.encode(`SE${format}D`));
+  dv.setUint32(4, payload.length, true);
+  dv.setBigUint64(8, BigInt(seq), true);
+  h[16] = id.length;
+  return cat(h, id, payload);
+}
+
+const slFrame = (seq, payload) => cat(enc.encode(`SL${seq.toString(16).toUpperCase().padStart(6, "0")}`), payload);
+
+/// Feed `bytes` in pieces of `size` and collect what comes out
+function collect(bytes, size, version, kind = "frame") {
+  const r = new FrameReader(mseed.recordLength);
+  const out = [];
+  for (let i = 0; i < bytes.length; i += size) {
+    r.push(bytes.slice(i, i + size).buffer);
+    for (let f; (f = kind === "line" ? r.takeLine() : r.takeFrame(version)) !== null; ) {
+      out.push(f.payload ? { ...f, payload: f.payload.slice() } : f);
+    }
+  }
+  assert.equal(r.length, 0, "all bytes used");
+  return out;
+}
+
+test("v4 frames split and joined across messages", () => {
+  const stream = cat(seFrame("2", 41, "XX_TEST", rec2), seFrame("3", 42, "XX_TEST", rec3), enc.encode("ERROR UNSUPPORTED x\r\n"));
+  for (const size of [1, 7, 100, 600, stream.length]) {
+    const fs = collect(stream, size, 4);
+    assert.equal(fs.length, 3, `size ${size}`);
+    assert.equal(fs[0].format, "2");
+    assert.equal(fs[0].seq, 41n);
+    assert.equal(fs[0].station, "XX_TEST");
+    assert.deepEqual(fs[0].payload, rec2);
+    assert.equal(fs[1].format, "3");
+    assert.deepEqual(fs[1].payload, rec3);
+    assert.equal(fs[2].line, "ERROR UNSUPPORTED x");
+    assert.equal(mseed.decodeRecord(fs[1].payload).samples.length, 247);
+  }
+});
+
+test("v3 frames, with record lengths from the records", () => {
+  const big = new Uint8Array(readFileSync(new URL("testdata-oneseries-mixedlengths-mixedorder.mseed2", dir)));
+  const first = big.subarray(0, mseed.recordLength(big)); // 128 bytes
+  const second = big.subarray(first.length, first.length + mseed.recordLength(big.subarray(first.length)));
+  const stream = cat(slFrame(0x1a, rec2), cat(enc.encode("SLINFO *"), rec2), slFrame(0xfffffe, first), slFrame(3, second));
+  for (const size of [1, 13, 512, stream.length]) {
+    const fs = collect(stream, size, 3);
+    assert.deepEqual(fs.map((f) => [f.seq, f.info, f.payload.length]), [[0x1a, false, 512], [-1, true, 512], [0xfffffe, false, 128], [3, false, 1024]]);
+  }
+});
+
+test("a corrupt frame or record length is refused, not waited for", () => {
+  // a v4 header claiming a 4 GiB payload
+  const v4 = seFrame("2", 1, "XX_TEST", rec2);
+  new DataView(v4.buffer).setUint32(4, 0xffffffff, true);
+  const r4 = new FrameReader(mseed.recordLength);
+  r4.push(v4.buffer);
+  assert.throws(() => r4.takeFrame(4), /frame length/);
+  // a v3 record whose blockette 1000 claims 2^40 bytes
+  const rec = rec2.slice();
+  const dv = new DataView(rec.buffer);
+  const b1000 = dv.getUint16(46, false);
+  assert.equal(dv.getUint16(b1000, false), 1000);
+  rec[b1000 + 6] = 40;
+  const r3 = new FrameReader(mseed.recordLength);
+  r3.push(slFrame(1, rec).buffer);
+  assert.throws(() => r3.takeFrame(3), /record length/);
+});
+
+test("reply lines", () => {
+  const lines = collect(enc.encode("SeedLink v4.0 (x) :: SLPROTO:4.0\r\nSEISCOMP org\r\nOK\r\nERROR\n"), 3, 4, "line");
+  assert.deepEqual(lines, ["SeedLink v4.0 (x) :: SLPROTO:4.0", "SEISCOMP org", "OK", "ERROR"]);
+});
+
+test("v4 commands, with resume", () => {
+  const start = Date.UTC(2026, 10, 29, 1, 2, 3, 456);
+  const o = { ids: ["XX_B_00_B_H_Z", "XX_A__H_H_Z", "XX_A__H_H_N"], label: "LL", auth: "AUTH JWT t", agent: "sv/1" };
+  assert.deepEqual(commandsV4(o, new Map([["XX_B", 9n]]), start), [
+    "USERAGENT sv/1",
+    "AUTH JWT t",
+    "STATION XX_A",
+    "SELECT _H_H_N:LL",
+    "SELECT _H_H_Z:LL",
+    "DATA ALL 2026-11-29T01:02:03",
+    "STATION XX_B",
+    "SELECT 00_B_H_Z:LL",
+    "DATA 10",
+  ]);
+});
+
+test("v3 commands, with resume, skipping what v3 cannot select", () => {
+  const start = Date.UTC(2026, 0, 2, 3, 4, 5);
+  const o = { ids: ["XX_B_00_B_H_Z", "XX_A__H_H_Z", "XX_C__H_H_Z:LL", "XX_D_000_H_H_Z"] };
+  assert.deepEqual(commandsV3(o, new Map([["XX_B", start + 60000]]), start), [
+    "STATION A XX",
+    "SELECT --HHZ",
+    "TIME 2026,01,02,03,04,05",
+    "STATION B XX",
+    "SELECT 00BHZ",
+    "TIME 2026,01,02,03,05,05",
+  ]);
+  assert.equal(v3Selector("XX_A_1_B_H_Z"), "-1BHZ");
+  assert.equal(v3Selector("XX_A__BB_H_Z"), null);
+  assert.equal(v4Time(start + 999), "2026-01-02T03:04:05");
+  assert.equal(v3Time(start), "2026,01,02,03,04,05");
+});
+
+/// A WebSocket stand-in: records what is sent; the test answers
+class FakeSocket {
+  static last = null;
+  constructor() {
+    this.sent = [];
+    this.protocol = "SeedLink4.0";
+    FakeSocket.last = this;
+    setTimeout(() => this.onopen?.(), 0);
+  }
+  send(text) {
+    this.sent.push(text.trim());
+  }
+  reply(line) {
+    this.onmessage?.({ data: enc.encode(`${line}\r\n`).buffer });
+  }
+  close() {}
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const IDS = ["XX_A_00_B_H_Z", "XX_B_00_B_H_Z", "XX_C_00_B_H_Z"];
+const START = Date.UTC(2026, 0, 1);
+/// What was sent from SLPROTO up to END
+const setup = (ws) => ws.sent.slice(0, ws.sent.indexOf("END") + 1);
+
+/// Start a v4 session for three stations and answer every command OK;
+/// returns the most commands that were awaiting replies at once
+async function setUp(pipeline, auth = null) {
+  globalThis.WebSocket = FakeSocket;
+  const states = [];
+  const errors = [];
+  const session = new SeedLinkSession({
+    url: "ws://test/seedlink",
+    version: 4,
+    pipeline,
+    ids: IDS,
+    label: "",
+    auth,
+    agent: null,
+    mseed,
+    onRecord: () => {},
+    onStatus: (s) => states.push(s.connected),
+    onError: (e) => errors.push(e),
+  });
+  session.start(START);
+  await tick();
+  const ws = FakeSocket.last;
+  let answered = 0;
+  let most = 0;
+  for (let n = 0; n < 100 && !ws.sent.includes("END"); n++) {
+    await tick();
+    most = Math.max(most, ws.sent.length - answered);
+    if (ws.sent.length > answered) {
+      const cmd = ws.sent[answered++];
+      ws.reply(auth && cmd.startsWith("AUTH") ? "ERROR UNAUTHORIZED" : "OK");
+      if (auth) await tick();
+      if (errors.length) break;
+    }
+  }
+  session.stop();
+  return { ws, most, states, errors };
+}
+
+test("session commands wait for each reply without pipelining", async () => {
+  const { ws, most, states } = await setUp(false);
+  assert.equal(most, 1);
+  assert.deepEqual(setup(ws), ["SLPROTO 4.0", ...commandsV4({ ids: IDS }, new Map(), START), "END"]);
+  assert.ok(states.includes(true));
+});
+
+test("session commands are pipelined for ringserver-nt", async () => {
+  const { ws, most, states } = await setUp(true);
+  assert.ok(most > 3, `most awaiting ${most}`);
+  // every command sent once, in order, then END
+  assert.deepEqual(setup(ws), ["SLPROTO 4.0", ...commandsV4({ ids: IDS }, new Map(), START), "END"]);
+  assert.ok(states.includes(true));
+});
+
+test("a refused AUTH stops a pipelined session", async () => {
+  const { ws, errors, states } = await setUp(true, "AUTH JWT x");
+  assert.match(errors[0], /Authentication failed/);
+  assert.ok(!ws.sent.includes("END"));
+  assert.ok(!states.includes(true));
+});
+
+test("discovery keeps the HELLO line when INFO ID is refused", async () => {
+  globalThis.WebSocket = FakeSocket;
+  const found = discover("ws://test/seedlink");
+  await tick();
+  const ws = FakeSocket.last;
+  const answers = {
+    HELLO: ["SeedLink v4.0 (test) :: SLPROTO:4.0", "Test server"],
+    "SLPROTO 4.0": ["OK"],
+    "INFO ID": ["ERROR UNSUPPORTED no INFO ID here"],
+  };
+  const streams = { station: [{ id: "XX_A", stream: [{ id: "00_B_H_Z", format: "2", end_time: "2026-01-01T00:00:00Z" }] }] };
+  for (let answered = 0; answered < 4; ) {
+    await tick();
+    if (ws.sent.length <= answered) continue;
+    const cmd = ws.sent[answered++];
+    if (cmd === "INFO STREAMS") {
+      const doc = seFrame("J", 0, "", enc.encode(JSON.stringify(streams)));
+      ws.onmessage({ data: doc.buffer });
+    } else for (const line of answers[cmd]) ws.reply(line);
+  }
+  const r = await found;
+  assert.equal(r.version, 4);
+  assert.equal(r.organization, "Test server");
+  assert.deepEqual(r.streams, [{ id: "XX_A_00_B_H_Z", format: "2", endTime: "2026-01-01T00:00:00Z" }]);
+});
+
+test("time window commands, v4 and v3", () => {
+  const start = Date.UTC(2026, 0, 2, 3, 4, 5);
+  const end = start + 3600e3;
+  const o = { ids: ["XX_A_00_B_H_Z"], endMs: end };
+  assert.deepEqual(commandsV4(o, new Map(), start).slice(-1), ["DATA ALL 2026-01-02T03:04:05 2026-01-02T04:04:05"]);
+  assert.deepEqual(commandsV4(o, new Map([["XX_A", 7n]]), start).slice(-1), [
+    "DATA 8 2026-01-02T03:04:05 2026-01-02T04:04:05",
+  ]);
+  assert.deepEqual(commandsV3(o, new Map(), start).slice(-1), ["TIME 2026,01,02,03,04,05 2026,01,02,04,04,05"]);
+});
+
+/// A v4 session reading a time window to END_MS, set up and streaming;
+/// records are fake, each payload byte giving its end time in minutes
+const END_MS = START + 10 * 60e3;
+async function windowSession() {
+  globalThis.WebSocket = FakeSocket;
+  const got = { records: [], ends: 0, states: [] };
+  const fake = { recordLength: () => null, decodeRecord: (p) => ({ key: IDS[0], endMs: START + p[0] * 60e3 }) };
+  const session = new SeedLinkSession({
+    url: "ws://test/seedlink",
+    version: 4,
+    pipeline: true,
+    ids: [IDS[0]],
+    label: "",
+    mseed: fake,
+    endMs: END_MS,
+    onRecord: (r) => got.records.push(r),
+    onStatus: (s) => got.states.push(s.connected),
+    onError: () => {},
+    onEnd: () => got.ends++,
+  });
+  session.start(START);
+  await tick();
+  const ws = FakeSocket.last;
+  for (let answered = 0; !ws.sent.includes("END"); ) {
+    await tick();
+    while (answered < ws.sent.length && ws.sent[answered] !== "END") {
+      answered++;
+      ws.reply("OK");
+    }
+  }
+  await tick();
+  const frame = (minutes) => ws.onmessage({ data: seFrame("2", minutes, "XX_A", new Uint8Array([minutes])).buffer });
+  return { session, ws, got, frame };
+}
+
+test("a time window ends at a record reaching its end", async () => {
+  const { session, got, frame } = await windowSession();
+  frame(3);
+  frame(9);
+  assert.equal(got.ends, 0);
+  frame(10);
+  assert.equal(got.ends, 1);
+  assert.equal(got.records.length, 3);
+  assert.equal(session.running, false);
+});
+
+test("a time window ends at the server's END or its closing, without reconnecting", async () => {
+  let w = await windowSession();
+  w.frame(2);
+  w.ws.reply("END");
+  assert.equal(w.got.ends, 1);
+  assert.equal(w.session.running, false);
+  w = await windowSession();
+  w.frame(2);
+  w.ws.onclose?.();
+  await tick();
+  assert.equal(w.got.ends, 1);
+  assert.equal(w.session.running, false, "no reconnect");
+});
+
+test("stream patterns select labeled copies only by their label", () => {
+  const plain = "IU_ANMO_00_B_H_Z";
+  const labeled = "IU_ANMO_00_B_H_Z:LL";
+  assert.ok(streamPattern("IU_*").test(plain));
+  assert.ok(!streamPattern("IU_*").test(labeled));
+  assert.ok(streamPattern("*:LL").test(labeled));
+  assert.ok(!streamPattern("*:LL").test(plain));
+  assert.ok(streamPattern("*_*_*_*_*_*").test(plain));
+  assert.ok(!streamPattern("*_*_*_*_*_*").test(labeled));
+  // the built-in default, every stream: * and *:*
+  assert.ok(streamPattern("*").test(plain) && !streamPattern("*").test(labeled));
+  assert.ok(streamPattern("*:*").test(labeled) && !streamPattern("*:*").test(plain));
+  assert.ok(streamPattern("iu_anmo_?0_b_h_z").test(plain), "case-insensitive, ? one character");
+  assert.ok(!streamPattern("IU_ANMO_00_B_H_?").test(labeled));
+  assert.ok(!streamPattern("IU.ANMO*").test("IUxANMO_00_B_H_Z"), "other characters are literal");
+});
+
+/// A session not connected, for reselect's resume points
+function idle(version, ids) {
+  return new SeedLinkSession({ url: "ws://test/seedlink", version, ids, label: "", mseed });
+}
+
+test("reselect resumes the stations still selected, streams added to them included", () => {
+  const later = START + 600000;
+  const s = idle(4, ["XX_A_00_B_H_Z", "XX_B_00_B_H_Z", "XX_D_00_B_H_Z"]);
+  s.lastSeq = new Map([["XX_A", 5n], ["XX_B", 7n], ["XX_D", 9n]]);
+  s.reselect(["XX_A_00_B_H_Z", "XX_B_00_B_H_Z", "XX_B_00_B_H_N", "XX_C_00_B_H_Z"], later);
+  assert.deepEqual(commandsV4(s.o, s.lastSeq, s.startMs), [
+    "STATION XX_A",
+    "SELECT 00_B_H_Z",
+    "DATA 6",
+    "STATION XX_B",
+    "SELECT 00_B_H_N",
+    "SELECT 00_B_H_Z",
+    "DATA 8",
+    "STATION XX_C",
+    "SELECT 00_B_H_Z",
+    `DATA ALL ${v4Time(later)}`,
+  ]);
+  assert.ok(!s.lastSeq.has("XX_D"), "a station no longer selected forgets where it was");
+  // the same streams, in another order: nothing changes
+  s.reselect(["XX_C_00_B_H_Z", "XX_B_00_B_H_N", "XX_B_00_B_H_Z", "XX_A_00_B_H_Z"], START);
+  assert.equal(s.startMs, later);
+});
+
+test("reselect over v3 resumes by time", () => {
+  const later = START + 600000;
+  const s = idle(3, ["XX_A_00_B_H_Z", "XX_B_00_B_H_Z"]);
+  s.ends = new Map([["XX_A_00_B_H_Z", START + 1000], ["XX_B_00_B_H_Z", START + 2000]]);
+  s.reselect(["XX_A_00_B_H_Z", "XX_A_00_B_H_N", "XX_C_00_B_H_Z"], later);
+  const r = s.resumePoints();
+  assert.deepEqual(commandsV3(s.o, r.time, r.startMs), [
+    "STATION A XX",
+    "SELECT 00BHN",
+    "SELECT 00BHZ",
+    `TIME ${v3Time(START + 1000)}`,
+    "STATION C XX",
+    "SELECT 00BHZ",
+    `TIME ${v3Time(later)}`,
+  ]);
+  assert.deepEqual([...s.ends.keys()], ["XX_A_00_B_H_Z"]);
+});
+
+test("reselect reconnects a running session at once with the new streams", async () => {
+  globalThis.WebSocket = FakeSocket;
+  const session = new SeedLinkSession({
+    url: "ws://test/seedlink",
+    version: 4,
+    pipeline: true,
+    ids: IDS,
+    label: "",
+    auth: null,
+    agent: null,
+    mseed,
+    onRecord: () => {},
+    onStatus: () => {},
+    onError: () => {},
+  });
+  /// Answer every command OK until END
+  const answer = async (ws) => {
+    let answered = 0;
+    for (let n = 0; n < 100 && !ws.sent.includes("END"); n++) {
+      await tick();
+      while (answered < ws.sent.length) {
+        ws.sent[answered++];
+        ws.reply("OK");
+      }
+    }
+  };
+  session.start(START);
+  await tick();
+  const first = FakeSocket.last;
+  await answer(first);
+  session.lastSeq.set("XX_A", 3n);
+  const later = START + 600000;
+  session.reselect(["XX_A_00_B_H_Z", "XX_E_00_B_H_Z"], later);
+  await tick();
+  const second = FakeSocket.last;
+  assert.notEqual(second, first);
+  await answer(second);
+  assert.deepEqual(setup(second), [
+    "SLPROTO 4.0",
+    "STATION XX_A",
+    "SELECT 00_B_H_Z",
+    "DATA 4",
+    "STATION XX_E",
+    "SELECT 00_B_H_Z",
+    `DATA ALL ${v4Time(later)}`,
+    "END",
+  ]);
+  session.stop();
+});
+
+test("a live session reaches back no further than its window on a reconnect", () => {
+  const now = Date.UTC(2026, 5, 1, 12);
+  const window = 300000;
+  const s = idle(4, ["XX_A_00_B_H_Z", "XX_B_00_B_H_Z", "XX_C_00_B_H_Z"]);
+  s.startMs = now - 86400000 - window; // started a day ago
+  s.lookbackMs = window;
+  s.lastSeq = new Map([["XX_A", 5n], ["XX_B", 7n]]);
+  // A was read until a moment ago; B was cut off an hour ago; C never sent
+  s.ends = new Map([["XX_A_00_B_H_Z", now - 5000], ["XX_B_00_B_H_Z", now - 3600000]]);
+  const r = s.resumePoints(now);
+  assert.equal(r.startMs, now - window, "not the day-old start");
+  assert.deepEqual(commandsV4(s.o, r.seq, r.startMs), [
+    "STATION XX_A",
+    "SELECT 00_B_H_Z",
+    "DATA 6",
+    "STATION XX_B",
+    "SELECT 00_B_H_Z",
+    `DATA ALL ${v4Time(now - window)}`,
+    "STATION XX_C",
+    "SELECT 00_B_H_Z",
+    `DATA ALL ${v4Time(now - window)}`,
+  ]);
+});
+
+test("v3 resumes a station at its stream read least far, within the window and not after now", () => {
+  const now = Date.UTC(2026, 5, 1, 12);
+  const window = 300000;
+  const s = idle(3, ["XX_A_00_B_H_Z", "XX_A_00_B_H_N", "XX_B_00_B_H_Z", "XX_C_00_B_H_Z"]);
+  s.startMs = now - window;
+  s.lookbackMs = window;
+  s.ends = new Map([
+    ["XX_A_00_B_H_Z", now - 5000],
+    ["XX_A_00_B_H_N", now - 20000], // lags its station's other stream
+    ["XX_B_00_B_H_Z", now - 3600000], // cut off an hour ago
+    ["XX_C_00_B_H_Z", now + 30000], // a clock ahead
+  ]);
+  const r = s.resumePoints(now);
+  assert.equal(r.time.get("XX_A"), now - 20000);
+  assert.equal(r.time.get("XX_B"), now - window);
+  assert.equal(r.time.get("XX_C"), now);
+});
+
+test("a time window keeps its resume points however old", () => {
+  const now = Date.UTC(2026, 5, 1, 12);
+  const s = new SeedLinkSession({
+    url: "ws://test/seedlink",
+    version: 4,
+    ids: ["XX_A_00_B_H_Z"],
+    label: "",
+    mseed,
+    endMs: now - 86400000,
+  });
+  s.startMs = now - 2 * 86400000;
+  s.lookbackMs = 1000;
+  s.lastSeq = new Map([["XX_A", 5n]]);
+  s.ends = new Map([["XX_A_00_B_H_Z", now - 1.5 * 86400000]]);
+  const r = s.resumePoints(now);
+  assert.equal(r.seq.get("XX_A"), 5n);
+  assert.equal(r.startMs, now - 2 * 86400000);
+});
+
+test("reconnect opens a new connection at once, resuming", async () => {
+  globalThis.WebSocket = FakeSocket;
+  const session = new SeedLinkSession({
+    url: "ws://test/seedlink",
+    version: 4,
+    pipeline: true,
+    ids: ["XX_A_00_B_H_Z"],
+    label: "",
+    mseed,
+    onRecord: () => {},
+    onStatus: () => {},
+    onError: () => {},
+  });
+  session.start(Date.now() - 300000);
+  await tick();
+  const first = FakeSocket.last;
+  session.lastSeq.set("XX_A", 3n);
+  session.reconnect();
+  await tick();
+  const second = FakeSocket.last;
+  assert.notEqual(second, first);
+  for (let n = 0; n < 20 && !second.sent.includes("DATA 4"); n++) {
+    await tick();
+    second.reply("OK");
+  }
+  assert.ok(second.sent.includes("DATA 4"), second.sent.join(" | "));
+  session.stop();
+});

@@ -1,0 +1,162 @@
+// Filters: their design, runs across records, and their use in the traces,
+// helicorders and snippets
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { FILTERS, FilterRun, design, filterApplies, filterLabel, parseFilter } from "../www/lib/filter.js";
+import { TraceData } from "../www/lib/trace.js";
+import { HeliData, SnippetData } from "../www/lib/helicorder.js";
+
+const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
+
+/// Gain in dB of the sections at frequency f
+function gainDb(sos, f, rate) {
+  const w = (2 * Math.PI * f) / rate;
+  let mag = 1;
+  for (let o = 0; o < sos.length; o += 5) {
+    const [b0, b1, b2, a1, a2] = sos.subarray(o, o + 5);
+    const num = [b0 + b1 * Math.cos(w) + b2 * Math.cos(2 * w), -(b1 * Math.sin(w) + b2 * Math.sin(2 * w))];
+    const den = [1 + a1 * Math.cos(w) + a2 * Math.cos(2 * w), -(a1 * Math.sin(w) + a2 * Math.sin(2 * w))];
+    mag *= Math.hypot(...num) / Math.hypot(...den);
+  }
+  return 20 * Math.log10(mag);
+}
+
+/// A deterministic noisy signal with an offset
+function signal(n, seed = 1) {
+  const y = new Int32Array(n);
+  let s = seed;
+  for (let i = 0; i < n; i++) {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    y[i] = 5000 + Math.round(1000 * Math.sin(i / 7) + (s % 400) - 200);
+  }
+  return y;
+}
+
+test("filter ids parse, canonically; others are none", () => {
+  for (const f of FILTERS.slice(1)) assert.equal(parseFilter(f.id).id, f.id);
+  assert.deepEqual(parseFilter("BP0.50-2.0"), { id: "bp0.5-2", kind: "bp", lo: 0.5, hi: 2 });
+  assert.deepEqual(parseFilter("lp5"), { id: "lp5", kind: "lp", lo: null, hi: 5 });
+  for (const bad of ["", null, "none", "bp2-1", "hp0", "hp-1", "bp1", "x1", "hp1hz"]) assert.equal(parseFilter(bad), null);
+  assert.equal(filterLabel(parseFilter("bp1-10")), "BP 1–10 Hz");
+  assert.equal(filterLabel(parseFilter("bp3-7")), "BP 3–7 Hz");
+  assert.equal(filterLabel(null), "None");
+});
+
+test("Butterworth response: -3 dB at the corners, flat between, steep outside", () => {
+  const rate = 100;
+  const bp = design(parseFilter("bp1-10"), rate);
+  assert.ok(Math.abs(gainDb(bp, 1, rate) + 3.01) < 0.15);
+  assert.ok(Math.abs(gainDb(bp, 10, rate) + 3.01) < 0.15);
+  assert.ok(Math.abs(gainDb(bp, 3.2, rate)) < 0.2);
+  assert.ok(gainDb(bp, 0.25, rate) < -40);
+  assert.ok(gainDb(bp, 40, rate) < -40);
+  const hp = design(parseFilter("hp0.1"), 200); // a low corner at a high rate
+  assert.ok(Math.abs(gainDb(hp, 0.1, 200) + 3.01) < 0.15);
+  assert.ok(gainDb(hp, 0.025, 200) < -40);
+  const lp = design(parseFilter("lp0.1"), 1);
+  assert.ok(Math.abs(gainDb(lp, 0.1, 1) + 3.01) < 0.15);
+});
+
+test("corners too high for the rate are left out", () => {
+  // 1-10 Hz at 20 Hz: the 10 Hz corner is dropped, a high-pass remains
+  assert.equal(design(parseFilter("bp1-10"), 20).length, 10);
+  assert.ok(filterApplies(parseFilter("bp1-10"), 20));
+  // at 1 Hz neither corner fits
+  assert.equal(design(parseFilter("bp1-10"), 1), null);
+  assert.equal(design(parseFilter("hp1"), 1), null);
+  assert.ok(!filterApplies(parseFilter("hp1"), 1));
+});
+
+test("a run starts in the steady state: no transient for a constant", () => {
+  const y = new Int32Array(500).fill(1234);
+  const hp = new FilterRun(parseFilter("hp1")).run(T0, 100, y);
+  assert.ok(hp.every((v) => Math.abs(v) < 1e-3));
+  const lp = new FilterRun(parseFilter("lp1")).run(T0, 100, y);
+  assert.ok(lp.every((v) => Math.abs(v - 1234) < 1e-2));
+});
+
+test("records that join go on; a gap or a new rate starts again", () => {
+  const spec = parseFilter("bp0.5-2");
+  const y = signal(1000);
+  const whole = new FilterRun(spec).run(T0, 40, y);
+  const run = new FilterRun(spec);
+  const parts = [];
+  for (let i = 0; i < y.length; i += 64) parts.push(...run.run(T0, 40, y, i, Math.min(y.length, i + 64)));
+  assert.deepEqual(Float32Array.from(parts), whole);
+  // a gap: the next record starts as a fresh run would
+  const after = run.run(T0 + 60e3, 40, y, 0, 100);
+  assert.deepEqual(after, new FilterRun(spec).run(T0 + 60e3, 40, y, 0, 100));
+  // where the filter can't apply, the samples pass through
+  const raw = new FilterRun(parseFilter("hp1")).run(T0, 1, y, 0, 10);
+  assert.deepEqual(Array.from(raw), Array.from(y.slice(0, 10)));
+});
+
+/// Level-0 columns of a TraceData, by column
+function columns(data) {
+  const lv = data.levels[0];
+  const out = [];
+  for (let s = 0; s < lv.cap; s++) if (!Number.isNaN(lv.k[s]) && lv.n[s]) out.push([lv.k[s], lv.min[s], lv.max[s], lv.n[s]]);
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
+test("trace: history joining live data is filtered as if in order", () => {
+  const spec = parseFilter("hp1");
+  const rate = 50;
+  const y = signal(3000);
+  const inOrder = new TraceData(600e3, 250, spec);
+  for (let i = 0; i < y.length; i += 100) inOrder.append(T0 + (i * 1000) / rate, rate, y.slice(i, i + 100));
+  // live data from sample 2000, then history from the start up to it
+  const late = new TraceData(600e3, 250, spec);
+  const rebuilt = [];
+  for (let i = 2000; i < y.length; i += 100) rebuilt.push(late.append(T0 + (i * 1000) / rate, rate, y.slice(i, i + 100)));
+  for (let i = 0; i < 2000; i += 100) rebuilt.push(late.append(T0 + (i * 1000) / rate, rate, y.slice(i, i + 100)));
+  assert.equal(rebuilt.filter(Boolean).length, 1); // only the record that joins them
+  const cols = (d) => columns(d).map((c) => c.map((v) => Math.round(v * 1000) / 1000));
+  assert.deepEqual(cols(late), cols(inOrder));
+  // the raw samples are kept; no filter gives them back
+  late.setFilter(null);
+  const raw = new TraceData(600e3, 250);
+  for (let i = 0; i < y.length; i += 100) raw.append(T0 + (i * 1000) / rate, rate, y.slice(i, i + 100));
+  assert.deepEqual(columns(late), columns(raw));
+  assert.equal(late.valueAt(T0).value, y[0]);
+  late.setFilter(spec);
+  assert.deepEqual(cols(late), cols(inOrder));
+});
+
+test("trace: a filter that can't apply at the rate is marked", () => {
+  const d = new TraceData(600e3, 1000, parseFilter("hp1"));
+  d.append(T0, 1, signal(10));
+  assert.ok(d.unfiltered);
+  assert.equal(d.valueAt(T0).value, signal(10)[0]);
+});
+
+test("helicorder: filtered as it takes records", () => {
+  const spec = parseFilter("bp0.5-2");
+  const rate = 40;
+  const y = signal(4000);
+  const heli = new HeliData(3600e3, 500, spec);
+  for (let i = 0; i < y.length; i += 128) heli.append(T0 + (i * 1000) / rate, rate, y.slice(i, i + 128));
+  const ref = new HeliData(3600e3, 500);
+  ref.append(T0, rate, new FilterRun(spec).run(T0, rate, y));
+  const t1 = T0 + (y.length * 1000) / rate;
+  const a = heli.stats(T0, t1);
+  const b = ref.stats(T0, t1);
+  assert.ok(Math.abs(a.mean - b.mean) < 1e-3 && Math.abs(a.half - b.half) < 1e-3);
+  assert.ok(Math.abs(a.mean) < 50); // the offset is gone
+});
+
+test("snippet: a view filters each stretch, the samples kept as recorded", () => {
+  const spec = parseFilter("hp1");
+  const rate = 20;
+  const y = signal(800);
+  const s = new SnippetData(T0, T0 + 40e3, T0);
+  s.append(T0, rate, y.slice(0, 400));
+  s.append(T0 + 30e3, rate, y.slice(600)); // after a gap
+  const v = s.view(spec);
+  assert.deepEqual(v[0].samples, new FilterRun(spec).run(T0, rate, y.slice(0, 400)));
+  assert.deepEqual(v[1].samples, new FilterRun(spec).run(T0 + 30e3, rate, y.slice(600)));
+  assert.equal(s.view(spec), v); // cached
+  assert.equal(s.chunks[0].samples[0], y[0]);
+  assert.equal(s.valueAt(T0).value, y[0]);
+  assert.equal(s.valueAt(T0, spec).value, v[0].samples[0]);
+});

@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes to rtstreamviewer, the real time stream viewer, are
+documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-13
+
+Initial version of a real-time stream viewer.
+
+### Added
+
+#### Viewing
+
+- Near real-time viewing of seismic data streams from one or more SeedLink servers
+  over WebSocket: SeedLink v3 and v4, miniSEED 2 and 3. Plain HTML and JavaScript
+  modules, with no build step and no dependencies. Unless Phase arrivals or an outside
+  station service is turned on, the page loads nothing from other sites, so it works on
+  networks without internet access.
+- A Data sources panel with a card for each server: add, change or remove servers,
+  with the streams of all of them viewed together. Each card can be given credentials
+  (`AUTH USERPASS` or `AUTH JWT`), kept only while the page is open, or made to use
+  SeedLink v3.
+- Stream list with glob and regular-expression filters, idle streams greyed out, and
+  labeled copies of a stream viewable side by side (SeedLink v4, on a server that lists
+  them, such as ringserver-nt).
+- History loaded first, then live scrolling, with Pause scrolling to pan and zoom.
+- Time range, and plot height Auto (fits the screen) or S, M, L, XL; usable on small and
+  touch screens.
+- Filters for the traces: high-pass, low-pass and band-pass Butterworth presets.
+- Connections resume after a lost connection, and connect again at once after the
+  computer sleeps or the network comes back, asking only for the time range shown.
+  Records dated far ahead of the clock (a station's clock gone wrong) are left out with
+  a message.
+
+#### Settings and analysis
+
+- Settings panel: Light, Dark or Device theme; trace colour palettes (Classic, Ink,
+  Yellow blue, Viridis) in one colour or in turn; Demean, Detrend, Per-waveform scale,
+  Smoothing, Delay and a Readout crosshair.
+- Spectrogram strips under all traces or under chosen ones.
+- Helicorders in closable tabs beside the Waveforms tab, with set span, line length,
+  filter and gain, and a closer look at full resolution: click or drag along the lines,
+  then step with ◀ and ▶, with its own filter.
+- Predicted P and S arrivals of recent earthquakes on the traces, helicorders and a
+  helicorder's closer look, with station coordinates from fdsnws-station and events
+  from a GeoJSON feed or fdsnws-event. The distances and magnitudes deciding which
+  events are marked at a station can be changed.
+- A help panel describing every feature, and keys for the panels, help and tabs (`[`,
+  `]`, `?`, arrow keys).
+
+#### Configuration
+
+- Defaults from a `defaults.toml` file beside the page, overridden one parameter at a
+  time by the page's URL. Values must be within limits: `depth` 10 s to 24 h,
+  `helispan` 10 min to 7 days, `heliline` 1 min to 6 h (at most 1000 lines),
+  `eventrefresh` 60 to 86400 seconds.
+- The browser keeps the view across reloads. Copy link makes a link to share it, and
+  Reset view goes back to the defaults.
+- A site's own styling and palettes from an `rtstreamviewer.css` file beside the page.
+
+#### Deployment
+
+- The served page is the `www/` folder alone, so a checkout can be deployed without
+  exposing the rest of the repository.
+- Publishing a GitHub release deploys `www/` to GitHub Pages, set up to view
+  EarthScope's server.
+
+[Unreleased]: https://github.com/SubGroove/rtstreamviewer/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/SubGroove/rtstreamviewer/releases/tag/v0.1.0
