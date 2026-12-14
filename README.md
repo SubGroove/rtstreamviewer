@@ -1,5 +1,7 @@
 # rtstreamviewer: real time stream viewer
 
+[![DOI](https://zenodo.org/badge/1495708163.svg)](https://zenodo.org/badge/latestdoi/1495708163)
+
 A browser page for watching seismic data streams from one or more SeedLink servers in
 near real time. Pick streams from the servers' lists and choose a time window. The page draws the
 window's history first, then scrolls as new data arrives. It can also show
@@ -63,6 +65,17 @@ can also be run by hand from the Actions tab).
 The copy gets a `defaults.toml` that views EarthScope's server
 (`wss://rtserve.earthscope.org/seedlink`) with its station service. In a fork, set
 the repository's **Settings → Pages → Source** to **GitHub Actions** once first.
+
+### Zenodo
+
+The repository is turned on in [Zenodo](https://zenodo.org/)'s GitHub integration:
+publishing a release on GitHub archives its source there as a new version of the same
+record, with a DOI of its own; the badge at the top of this file links to the latest.
+The record's metadata comes from `CITATION.cff`, which GitHub also shows as **Cite this
+repository**; Zenodo adds the version (the release's tag) and date. Records can't be
+deleted, so make sure `AGENT_VERSION` in `www/viewer.js` matches the tag before
+publishing a release. After the first release, add the DOI of all versions to
+`CITATION.cff`.
 
 ### Viewing other servers
 

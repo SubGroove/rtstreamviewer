@@ -8,10 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
 - With Phase arrivals on, a banner at the bottom of the Waveforms view and of a
   helicorder lists the earthquakes whose P or S marks are in view.
+- Releases are archived on Zenodo, each with a DOI, with a DOI badge in the README;
+  `CITATION.cff` describes the software for Zenodo and GitHub's "Cite this repository".
 
 ### Changed
 
@@ -81,5 +85,6 @@ Initial version of a real-time stream viewer.
 - Publishing a GitHub release deploys `www/` to GitHub Pages, set up to view
   EarthScope's server.
 
-[Unreleased]: https://github.com/SubGroove/rtstreamviewer/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/SubGroove/rtstreamviewer/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/SubGroove/rtstreamviewer/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SubGroove/rtstreamviewer/releases/tag/v0.1.0

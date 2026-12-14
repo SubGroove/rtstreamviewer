@@ -1,0 +1,28 @@
+# How to cite rtstreamviewer; GitHub shows it as "Cite this repository", and
+# Zenodo's GitHub integration describes each archived release by it.
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "rtstreamviewer: a real time stream viewer"
+abstract: >-
+  A browser page for watching seismic data streams from one or more SeedLink
+  servers in near real time, with spectrograms, drum-style helicorders and the
+  predicted P and S arrivals of recent earthquakes. It speaks SeedLink v3 and
+  v4 over WebSocket and decodes miniSEED 2 and 3.
+authors:
+  - family-names: Trabant
+    given-names: Chad
+    orcid: "https://orcid.org/0000-0002-6184-3568"
+repository-code: "https://github.com/SubGroove/rtstreamviewer"
+url: "https://subgroove.github.io/rtstreamviewer/"
+license: Apache-2.0
+keywords:
+  - seismology
+  - streaming
+  - SeedLink
+  - miniSEED
+  - real time
+  - waveforms
+  - helicorder
+# After the first release on Zenodo, add the DOI of all versions:
+# doi: 10.5281/zenodo.XXXXXXX
