@@ -669,12 +669,16 @@
     <label>from M <input id="eventmag1" type="number" step="0.1" value="2.5"
       aria-label="Smallest magnitude marked within the nearest band"></label>
     <label>Within <input id="eventdist2" type="number" min="0" max="180" step="0.5" value="20"
-      aria-label="Distance of the middle band, degrees"> °</label>
+      aria-label="Distance of the second band, degrees"> °</label>
     <label>from M <input id="eventmag2" type="number" step="0.1" value="4"
-      aria-label="Smallest magnitude marked within the middle band"></label>
-    <span>Beyond <span id="eventbeyond">20</span> °</span>
+      aria-label="Smallest magnitude marked within the second band"></label>
+    <label>Within <input id="eventdist3" type="number" min="0" max="180" step="0.5" value="100"
+      aria-label="Distance of the third band, degrees"> °</label>
     <label>from M <input id="eventmag3" type="number" step="0.1" value="5"
-      aria-label="Smallest magnitude marked beyond the middle band"></label>
+      aria-label="Smallest magnitude marked within the third band"></label>
+    <span>Beyond <span id="eventbeyond">100</span> °</span>
+    <label>from M <input id="eventmag4" type="number" step="0.1" value="6"
+      aria-label="Smallest magnitude marked beyond the third band"></label>
   </fieldset>
   <hr>
   <div class="links">
@@ -876,7 +880,8 @@
           every 60 seconds.</li>
         <li><b>Marked at each station</b> sets how large an event must be at each
           distance to be marked. By default that is magnitude 2.5 within 2°, 4 within
-          20°, and 5 beyond.</li>
+          20°, 5 within 100°, and 6 beyond, where the Earth's core shadows the P
+          and S waves.</li>
       </ul>
     </section>
 

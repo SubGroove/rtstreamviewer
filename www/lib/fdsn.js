@@ -25,21 +25,23 @@ import { splitId } from "./seedlink.js";
 const STATION_PATH = "/fdsnws/station/1/query";
 
 /// Which events are marked at a station, by default: from magnitude
-/// mag[0] within dist[0] degrees, mag[1] within dist[1], mag[2] beyond
-export const EVENT_RULE = Object.freeze({ dist: Object.freeze([2, 20]), mag: Object.freeze([2.5, 4, 5]) });
+/// mag[0] within dist[0] degrees, mag[1] within dist[1], mag[2] within
+/// dist[2], mag[3] beyond.  The last band is the core shadow and beyond,
+/// where a moderate teleseism leaves little to see.
+export const EVENT_RULE = Object.freeze({ dist: Object.freeze([2, 20, 100]), mag: Object.freeze([2.5, 4, 5, 6]) });
 
 /// The event rule from its two lists as URL parameters write them
-/// (comma-separated numbers): dist, two band edges in degrees, increasing,
-/// over 0 and at most 180; mag, three magnitudes.  A list that is absent or
+/// (comma-separated numbers): dist, three band edges in degrees, increasing,
+/// over 0 and at most 180; mag, four magnitudes.  A list that is absent or
 /// not of that form is the fallback's (the default rule's unless given).
 export function parseEventRule(distText, magText, fallback = EVENT_RULE) {
   const nums = (text, n) => {
     const v = (text || "").split(",").map((t) => (t.trim() ? Number(t) : NaN));
     return v.length === n && v.every(Number.isFinite) ? v : null;
   };
-  const d = nums(distText, 2);
-  const dist = d && d[0] > 0 && d[0] < d[1] && d[1] <= 180 ? d : [...fallback.dist];
-  const mag = nums(magText, 3) || [...fallback.mag];
+  const d = nums(distText, 3);
+  const dist = d && d[0] > 0 && d[0] < d[1] && d[1] < d[2] && d[2] <= 180 ? d : [...fallback.dist];
+  const mag = nums(magText, 4) || [...fallback.mag];
   return { dist, mag };
 }
 
@@ -261,12 +263,11 @@ export function distanceDeg(lat1, lon1, lat2, lon2) {
 
 /// Whether an event of magnitude `mag` is marked at a station `deg` degrees
 /// away, by a rule (parseEventRule): by default M2.5 and up within 2
-/// degrees, M4 within 20, M5 beyond
+/// degrees, M4 within 20, M5 within 100, M6 beyond
 export function eventShown(mag, deg, rule = EVENT_RULE) {
   if (mag === null || mag === undefined || !Number.isFinite(mag)) return false;
-  if (deg <= rule.dist[0]) return mag >= rule.mag[0];
-  if (deg <= rule.dist[1]) return mag >= rule.mag[1];
-  return mag >= rule.mag[2];
+  const band = rule.dist.findIndex((d) => deg <= d);
+  return mag >= rule.mag[band < 0 ? rule.dist.length : band];
 }
 
 /// The events with a phase mark ({ms, ev, deg}) within [t0, t1], each once

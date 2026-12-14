@@ -295,7 +295,8 @@ typical line fills its spacing; a large event is clipped two lines either side.
 recent earthquakes on the traces: a red line labeled **P** for the first P and a green
 one labeled **S** for the first S (ak135 model; P includes Pn, Pdiff and PKP, S
 includes Sn, Sdiff and SKS). An event is marked at a station when it is large enough
-for the distance: by default magnitude 2.5 or more within 2°, 4 within 20°, 5 beyond.
+for the distance: by default magnitude 2.5 or more within 2°, 4 within 20°, 5 within
+100°, and 6 beyond, where the Earth's core shadows the direct P and S waves.
 **Marked at each station**, in the settings, changes these distances and magnitudes
 (`eventdist` and `eventmag` in a link or `defaults.toml`). With
 **Readout** on, hovering over a mark names the event, its origin time, distance and
@@ -372,8 +373,8 @@ these parameters. A link with parameters replaces the view the browser kept.
 | `stationws`     | the first server's fdsnws-station query URL; empty for none              |
 | `eventws`       | GeoJSON feed or fdsnws-event URL; empty for none                         |
 | `eventrefresh`  | seconds between event requests, 60 to 86400                              |
-| `eventdist`     | two distances in degrees, the event bands' edges; `2,20` by default      |
-| `eventmag`      | least magnitude marked in each band and beyond; `2.5,4,5` by default     |
+| `eventdist`     | three distances in degrees, the event bands' edges; `2,20,100` by default |
+| `eventmag`      | least magnitude marked in each band and beyond; `2.5,4,5,6` by default   |
 | `colors`        | trace palette: `classic` (the default), `ink`, `yellow-blue`, `viridis`  |
 | `onecolor`      | `0` for the traces to take the palette's colours in turn                 |
 | `favicon`       | image URL for the browser tab, relative to the page; empty for none      |

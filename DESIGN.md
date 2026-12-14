@@ -610,14 +610,19 @@ the view's parameters: `stationws`, `stationws2` and on, as for the servers).
   one (an AbortController each); a failed refresh keeps the events shown.
   The event service's result or error is shown under it in the settings.
 - **Which events at which station**: by default magnitude 2.5 or more within
-  2°, 4 within 20°, 5 beyond (`eventShown`); events without a magnitude are
-  not marked. Distance is great-circle on a sphere. The rule is two lists,
-  `eventdist` (two increasing distances, over 0 and at most 180°) and
-  `eventmag` (three magnitudes), set in the settings, a link or
-  `defaults.toml`; a list that isn't of that form is the default's
-  (`parseEventRule`), each list apart. Three bands, not any number, keep the
-  settings a fixed set of boxes. A change redraws the marks from the events
-  held.
+  2°, 4 within 20°, 5 within 100°, 6 beyond (`eventShown`); events without a
+  magnitude are not marked. Distance is great-circle on a sphere. The
+  defaults are what a broadband sensor at a reasonably quiet site records
+  clearly. M5 and up is about four events a day worldwide, so a day's
+  helicorder usually shows a few teleseisms. Beyond about 100° the core
+  shadows direct P and S, and Pdiff and early PKP are weak, so an M5 there
+  rarely shows. A noisier site or a short-period or MEMS sensor wants larger
+  magnitudes. The rule is two lists, `eventdist` (three increasing
+  distances, over 0 and at most 180°) and `eventmag` (four magnitudes), set
+  in the settings, a link or `defaults.toml`; a list that isn't of that form
+  is the default's (`parseEventRule`), each list apart. A fixed number of bands, not any number,
+  keeps the settings a fixed set of boxes. A change redraws the marks from the
+  events held.
 - **Travel times** (`traveltime.js`): first P (p, P, Pg, Pn, Pdiff, PKP,
   PKIKP, PKiKP) and first S (s, S, Sg, Sn, Sdiff, SKS, SKIKS, SKiKS) in ak135,
   from ObsPy's TauP, in tenths of a second at 0 to 20° by 0.5° and 21 to 180°

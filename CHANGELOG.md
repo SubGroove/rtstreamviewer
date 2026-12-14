@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With Phase arrivals on, a banner at the bottom of the Waveforms view and of a
   helicorder lists the earthquakes whose P or S marks are in view.
 
+### Changed
+
+- A fourth distance band for the earthquakes marked at each station: by default
+  magnitude 6 and up beyond 100°, where the core shadow leaves smaller teleseisms
+  hard to see. `eventdist` takes three distances and `eventmag` four.
+
 ## [0.1.0] - 2026-12-13
 
 Initial version of a real-time stream viewer.

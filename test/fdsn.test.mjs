@@ -141,34 +141,42 @@ test("distanceDeg and eventShown", () => {
   assert.equal(eventShown(4, 10), true);
   assert.equal(eventShown(4.9, 60), false);
   assert.equal(eventShown(5, 60), true);
+  assert.equal(eventShown(5, 100), true);
+  assert.equal(eventShown(5.9, 120), false); // the core shadow and beyond
+  assert.equal(eventShown(6, 120), true);
   assert.equal(eventShown(null, 0), false);
 });
 
 test("eventShown with a rule of its own", () => {
-  const rule = parseEventRule("5,30", "3,4.5,6");
-  assert.deepEqual(rule, { dist: [5, 30], mag: [3, 4.5, 6] });
+  const rule = parseEventRule("5,30,90", "3,4.5,6,7");
+  assert.deepEqual(rule, { dist: [5, 30, 90], mag: [3, 4.5, 6, 7] });
   assert.equal(eventShown(3, 5), false); // the default rule: within 20° from M4
   assert.equal(eventShown(3, 5, rule), true);
   assert.equal(eventShown(2.9, 5, rule), false);
   assert.equal(eventShown(4.5, 30, rule), true);
   assert.equal(eventShown(5.9, 31, rule), false);
-  assert.equal(eventShown(6, 120, rule), true);
+  assert.equal(eventShown(6, 90, rule), true);
+  assert.equal(eventShown(6.9, 91, rule), false);
+  assert.equal(eventShown(7, 180, rule), true);
 });
 
 test("parseEventRule: a list that is not a rule is the default's", () => {
-  const dflt = { dist: [2, 20], mag: [2.5, 4, 5] };
+  const dflt = { dist: [2, 20, 100], mag: [2.5, 4, 5, 6] };
   assert.deepEqual(parseEventRule(null, null), dflt);
   assert.deepEqual(parseEventRule("", ""), dflt);
-  assert.deepEqual(parseEventRule(" 1 , 10 ", "2,3,4"), { dist: [1, 10], mag: [2, 3, 4] });
-  assert.deepEqual(parseEventRule("1,10,20", "2,3"), dflt); // counts
-  assert.deepEqual(parseEventRule("10,1", "x,3,4"), dflt); // order, numbers
-  assert.deepEqual(parseEventRule("0,10", "2,,4"), dflt); // above 0, none empty
-  assert.deepEqual(parseEventRule("10,181", "2,3,4").dist, dflt.dist); // at most 180
-  assert.deepEqual(parseEventRule("10,181", "2,3,4").mag, [2, 3, 4]); // the other list kept
-  assert.deepEqual(parseEventRule("3,90", "bad").dist, [3, 90]);
+  assert.deepEqual(parseEventRule(" 1 , 10 , 50 ", "2,3,4,5"), { dist: [1, 10, 50], mag: [2, 3, 4, 5] });
+  assert.deepEqual(parseEventRule("1,10,20,30", "2,3"), dflt); // counts
+  assert.deepEqual(parseEventRule("2,20", "2.5,4,5"), dflt);
+  assert.deepEqual(parseEventRule("10,1,50", "x,3,4,5"), dflt); // order, numbers
+  assert.deepEqual(parseEventRule("1,10,5", "2,3,4,5").dist, dflt.dist);
+  assert.deepEqual(parseEventRule("1,10,10", "2,3,4,5").dist, dflt.dist);
+  assert.deepEqual(parseEventRule("0,10,50", "2,,4,5"), dflt); // above 0, none empty
+  assert.deepEqual(parseEventRule("10,20,181", "2,3,4,5").dist, dflt.dist); // at most 180
+  assert.deepEqual(parseEventRule("10,20,181", "2,3,4,5").mag, [2, 3, 4, 5]); // the other list kept
+  assert.deepEqual(parseEventRule("3,90,120", "bad").dist, [3, 90, 120]);
   // or another fallback's
-  const was = { dist: [5, 30], mag: [3, 4, 6] };
-  assert.deepEqual(parseEventRule("50,30", "2,4,6", was), { dist: [5, 30], mag: [2, 4, 6] });
+  const was = { dist: [5, 30, 90], mag: [3, 4, 6, 7] };
+  assert.deepEqual(parseEventRule("50,30,90", "2,4,6,7", was), { dist: [5, 30, 90], mag: [2, 4, 6, 7] });
   // the default isn't changed through a rule
   parseEventRule("", "").mag.push(9);
   assert.deepEqual(parseEventRule("", ""), dflt);

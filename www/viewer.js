@@ -22,10 +22,10 @@
 // mark predicted P and S), eventws (GeoJSON feed or fdsnws-event
 // URL; empty for none; USGS's past day when absent), eventrefresh
 // (seconds, at least 60), eventdist and eventmag (the events marked at a
-// station: two distances in degrees and three magnitudes, from mag 1
-// within dist 1, mag 2 within dist 2, mag 3 beyond; 2,20 and 2.5,4,5 by
-// default), colors (a trace palette's name, from
-// --palettes in the page's CSS; the first when absent) and onecolor (0:
+// station: three distances in degrees and four magnitudes, from mag 1
+// within dist 1, mag 2 within dist 2, mag 3 within dist 3, mag 4 beyond;
+// 2,20,100 and 2.5,4,5,6 by default), colors (a trace palette's name,
+// from --palettes in the page's CSS; the first when absent) and onecolor (0:
 // the traces take the palette's colours in turn).  A stream key in spectro, heli and tab is the
 // stream ID for the first server and "N/ID" for server N.  The on/off
 // parameters take 1 or 0.  defaults.toml beside the page, when there is
@@ -2897,15 +2897,15 @@ function applyTheme() {
   showSwatches();
 }
 
-/// The settings' boxes of the event rule: its two distances, then its
-/// three magnitudes (index.html)
-const EVENT_RULE_INPUTS = ["eventdist1", "eventdist2", "eventmag1", "eventmag2", "eventmag3"];
+/// The settings' boxes of the event rule: its three distances, then its
+/// four magnitudes (index.html)
+const EVENT_RULE_INPUTS = ["eventdist1", "eventdist2", "eventdist3", "eventmag1", "eventmag2", "eventmag3", "eventmag4"];
 
 /// The event rule in its settings boxes
 function showEventRule() {
   const values = [...state.eventRule.dist, ...state.eventRule.mag];
   EVENT_RULE_INPUTS.forEach((id, i) => ($(id).value = values[i]));
-  $("eventbeyond").textContent = state.eventRule.dist[1];
+  $("eventbeyond").textContent = state.eventRule.dist[2];
 }
 
 /// A change to the event rule's boxes: a list that is not a rule
@@ -2914,7 +2914,7 @@ function showEventRule() {
 function changeEventRule() {
   const v = EVENT_RULE_INPUTS.map((id) => $(id).value.trim());
   const before = state.eventRule;
-  const rule = parseEventRule(v.slice(0, 2).join(","), v.slice(2).join(","), before);
+  const rule = parseEventRule(v.slice(0, 3).join(","), v.slice(3).join(","), before);
   state.eventRule = rule;
   showEventRule();
   if (rule.dist.join() === before.dist.join() && rule.mag.join() === before.mag.join()) return;
