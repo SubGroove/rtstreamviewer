@@ -74,8 +74,8 @@ record, with a DOI of its own; the badge at the top of this file links to the la
 The record's metadata comes from `CITATION.cff`, which GitHub also shows as **Cite this
 repository**; Zenodo adds the version (the release's tag) and date. Records can't be
 deleted, so make sure `AGENT_VERSION` in `www/viewer.js` matches the tag before
-publishing a release. After the first release, add the DOI of all versions to
-`CITATION.cff`.
+publishing a release. `CITATION.cff` gives the DOI of all versions,
+[10.5281/zenodo.25175394](https://doi.org/10.5281/zenodo.25175394).
 
 ### Viewing other servers
 

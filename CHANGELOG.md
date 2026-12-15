@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
 ### Added
 
 - Where a filter starts again (a stream's first data, after a gap), traces are drawn
@@ -22,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A **Selected** section on each card shows a tile for every stream ID and pattern
   selected, a pattern's with the number of streams it matches.
 - Stream patterns take `[...]` sets, such as `B_H_[ZNE]`.
+- `CITATION.cff` gives the Zenodo DOI of all versions, 10.5281/zenodo.25175394.
 
 ### Changed
 
@@ -123,6 +126,7 @@ Initial version of a real-time stream viewer.
 - Publishing a GitHub release deploys `www/` to GitHub Pages, set up to view
   EarthScope's server.
 
-[Unreleased]: https://github.com/SubGroove/rtstreamviewer/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/SubGroove/rtstreamviewer/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/SubGroove/rtstreamviewer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/SubGroove/rtstreamviewer/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SubGroove/rtstreamviewer/releases/tag/v0.1.0

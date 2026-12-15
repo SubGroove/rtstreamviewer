@@ -83,7 +83,7 @@ const VIEW_KEY = `rtstreamviewer.view:${location.pathname}`;
 /// first, 0 none), kept apart from the view: it isn't part of a link
 const OPEN_KEY = `rtstreamviewer.open:${location.pathname}`;
 const AGENT = "rtstreamviewer";
-const AGENT_VERSION = "0.2.0";
+const AGENT_VERSION = "0.3.0";
 const REPO = "https://github.com/SubGroove/rtstreamviewer";
 const DEPTH = "PT5M";
 const HELI_SPAN = "PT24H";
