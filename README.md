@@ -161,10 +161,26 @@ make a site palette the default without listing it first, set `colors` in
   kept for when a server that has those streams is connected.
 - The status bar at the bottom left shows the overall state: Connected, then
   Connecting, Loading history and Streaming once data is viewed.
-- Filter the list with a glob on `NET_STA_LOC_B_S_SS` (`II_PFO`, `*_B_H_Z`), with
-  several separated by spaces or commas. Prefix a regular expression with `~`. Idle
-  streams (no data in the last 10 minutes) are greyed out.
-- Tick the streams to view and press **View**, at the foot of the panel. While the window's history
+- **Selected**, at the top of the open card, shows everything selected on the server:
+  a tile for each stream ID or pattern. A pattern's tile shows how many streams it
+  matches, and an amber tile names something the server doesn't list (an ID is
+  requested anyway). **×** removes a tile and **Clear all** removes them all.
+  Patterns are matched again whenever the server's list is loaded.
+- The **Net**, **Sta**, **Loc** and **Chan** boxes list the streams their codes match,
+  and **Add** (or Enter) adds them to the selection as one tile. A code matches whole;
+  `*` stands for any run of characters, `?` for one and `[ZNE]` for one of a set. An
+  empty box matches anything, and `--` in Loc an empty location. A three-character
+  Chan, such as `BHZ`, `BH?` or `BH[ZNE]`, stands for its band, source and subsource
+  codes (`B_H_Z`); any other is used as written. Labeled copies are listed only where
+  Chan names the label: `BHZ:LL`, or `:LL` alone for every LL copy. Each box suggests
+  the server's codes that fit the others, and the line under them shows the pattern,
+  such as `II_*_*_B_H_?`, and how many streams it matches. **Reset** empties the boxes.
+- The list below shows the server's streams by station, narrowed by the boxes.
+  Selected streams are marked ✓, and a station shows how many of its streams are
+  selected. Clicking a station's name, or a stream, puts its codes in the boxes, ready
+  to **Add**. Idle streams (no data in the last 10 minutes) are greyed out, and **Hide
+  idle** hides them, except those selected.
+- Select the streams to view and press **View**, at the foot of the panel. While the window's history
   loads, a bar above the traces shows how far the streams have filled toward their
   latest data. It goes away once they all have, or once those still loading have sent
   nothing for 10 seconds (streams the server no longer holds, or does not send).
@@ -402,11 +418,12 @@ In `spectro`, `heli` and `tab`, a stream key is the stream ID for the first serv
 any server (`server` or `server2` and on) lists every server it shows: servers after
 the first in `defaults.toml` are then not added.
 
-In `streams`, `*` and `?` are wildcards matched against the whole stream ID on the
-server's list, each time it is loaded: `streams=IU_*_00_B_H_Z` views every IU `00` BHZ.
-A pattern without a label selects no labeled copies; `*:LL` selects the LL ones.
-Patterns that match nothing are named in the message line. Once streams are ticked or
-unticked by hand, the view lists the streams selected rather than the patterns.
+In `streams`, `*`, `?` and `[...]` sets (`[ZNE]`, `[0-9]`, `[!Z]`) are wildcards matched
+against the whole stream ID on the server's list, each time it is loaded:
+`streams=IU_*_00_B_H_Z` views every IU `00` BHZ. A pattern without a label selects no
+labeled copies; `*:LL` selects the LL ones. Patterns that match nothing are named in
+the message line. Each ID and pattern shows as a tile under **Selected** on the server's
+card.
 
 A link holds only what differs from the [defaults](#defaults), so when
 `defaults.toml` turns something on, a parameter may be written as `0` or empty

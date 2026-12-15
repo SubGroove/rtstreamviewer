@@ -46,13 +46,79 @@ export function labelOf(id) {
   return i < 0 ? "" : id.slice(i + 1);
 }
 
-/// A whole-key, case-insensitive RegExp for a stream pattern with * and ?
-/// wildcards.  The wildcards do not match ":", so a pattern selects
+/// The RegExp source for a glob: * any run of characters, ? one, and
+/// [abc], [a-z] or [!abc] (also [^abc]) one of a set; `any` is what a
+/// wildcard may stand for.  A [ without its ] is literal.
+export function globSource(glob, any = ".") {
+  const esc = (c) => c.replace(/[.+^${}()|[\]\\*?\-]/g, "\\$&");
+  let out = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*") out += `${any}*`;
+    else if (c === "?") out += any;
+    else if (c === "[") {
+      const end = glob.indexOf("]", i + 2);
+      if (end < 0) {
+        out += "\\[";
+        continue;
+      }
+      let set = glob.slice(i + 1, end);
+      const negate = set[0] === "!" || set[0] === "^";
+      if (negate) set = set.slice(1);
+      // ranges kept, everything else literal
+      const body = [...set].map((ch, k, all) => (ch === "-" && k > 0 && k < all.length - 1 ? "-" : esc(ch))).join("");
+      // a set stands for one character a wildcard could: never ":" in a stream pattern
+      const exclude = any === "." ? "" : any.slice(2, -1);
+      out += negate ? `[^${body}${exclude}]` : exclude ? `(?:(?![${exclude}])[${body}])` : `[${body}]`;
+      i = end;
+    } else out += esc(c);
+  }
+  return out;
+}
+
+/// A whole-key, case-insensitive RegExp for a stream pattern with *, ? and
+/// [...] wildcards.  The wildcards do not match ":", so a pattern selects
 /// labeled copies only where it names the label: IU_* selects no labeled
 /// copies, *:LL selects the LL ones.
 export function streamPattern(glob) {
-  const re = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^:]*").replace(/\?/g, "[^:]");
-  return new RegExp(`^${re}$`, "i");
+  return new RegExp(`^${globSource(glob, "[^:]")}$`, "i");
+}
+
+/// The characters of a channel code, a [set] counting as one
+function chanUnits(chan) {
+  const units = [];
+  for (let i = 0; i < chan.length; i++) {
+    const end = chan[i] === "[" ? chan.indexOf("]", i + 2) : -1;
+    if (end > 0) {
+      units.push(chan.slice(i, end + 1));
+      i = end;
+    } else units.push(chan[i]);
+  }
+  return units;
+}
+
+/// The stream pattern for network, station, location and channel codes,
+/// each of which may hold wildcards: NET_STA_LOC_B_S_SS.  An empty code
+/// stands for any; a location of "--" for the empty one.  A channel of
+/// exactly three characters, such as BHZ, BH? or BH[ZNE], has its band,
+/// source and subsource split (B_H_Z); any other is taken as written (B_H_Z,
+/// B*, *).  A ":LABEL" after it selects that labeled copy.
+export function codesPattern({ net = "", sta = "", loc = "", chan = "" } = {}) {
+  const code = (v) => v.trim().toUpperCase();
+  let c = code(chan);
+  let label = "";
+  const colon = c.indexOf(":");
+  if (colon >= 0) {
+    label = c.slice(colon);
+    c = c.slice(0, colon);
+  }
+  const units = chanUnits(c);
+  // a three-character channel, each a character, ? or [set], is band, source
+  // and subsource; anything else is taken as written
+  if (units.length === 3 && !units.includes("*")) c = units.join("_");
+  else if (!c) c = "*";
+  const l = code(loc);
+  return `${code(net) || "*"}_${code(sta) || "*"}_${l === "--" ? "" : l || "*"}_${c}${label}`;
 }
 
 /// Split "NET_STA_LOC_B_S_SS" into station "NET_STA" and the rest

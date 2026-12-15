@@ -287,11 +287,35 @@
   #stationform .note { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   #stationform .note:empty { display: none; }
   #stationform .note.err { color: var(--err); }
-  #cardbody .tools { display: none; flex-direction: column; gap: 6px; padding: 8px 10px; }
-  #cardbody.loaded .tools { display: flex; }
-  #cardbody .tools .row { display: flex; gap: 2px; align-items: center; }
-  #filter { width: 100%; }
-  #cardbody .tools .idle { margin-left: auto; display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
+  /* the selection, a tile for each ID and pattern, then the boxes that list and add streams */
+  #patternbox { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; }
+  #patternbox[hidden] { display: none; }
+  #selection { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 8px; border-radius: 8px; background: var(--bg); }
+  .selhead { display: flex; align-items: center; min-height: 24px; }
+  .selhead .lbl { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: auto; }
+  .selhead button[hidden] { display: none; }
+  #tiles { display: flex; flex-wrap: wrap; gap: 4px; max-height: 30vh; overflow: auto; }
+  #tiles:empty, #selnote[hidden] { display: none; }
+  #selnote { font-size: 12px; color: var(--muted); }
+  .tile { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 0 0 0 8px; border-radius: 6px;
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .tile.pattern { background: var(--chip-bg); color: var(--chip-text); border-color: var(--chip-line); }
+  .tile .id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile .n { font-variant-numeric: tabular-nums; opacity: .75; }
+  .tile.none { background: none; color: var(--warn); border-color: var(--warn); }
+  .tile button { min-height: 0; padding: 0 7px; line-height: 20px; border: 0; background: none; color: inherit; border-radius: 6px; }
+  .tile button:hover { background: var(--hover); }
+  #builder { display: flex; flex-wrap: wrap; gap: 4px; }
+  #builder input { flex: 1 1 0; width: 0; min-width: 0; text-transform: uppercase;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  #builder input::placeholder { text-transform: none; }
+  #builder button { flex: none; }
+  .brow { display: flex; align-items: center; gap: 4px; min-height: 24px; }
+  #bcount { flex: 1; min-width: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted);
+    overflow-wrap: anywhere; }
+  #bclear[hidden] { display: none; }
+  .brow .idle { flex: none; display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; white-space: nowrap; }
   /* no scroll anchoring: paintList adds and removes rows at the edges */
   #streamlist { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; border-top: 1px solid var(--line); }
   #streamlist:empty { display: none; }
@@ -317,9 +341,15 @@
   .sta { gap: 4px; padding: 0 10px 0 6px; cursor: pointer; }
   .sta:hover, .chan:hover { background: var(--hover); }
   .sta .twisty { border: 0; background: none; padding: 0; width: 16px; color: var(--muted); }
-  .sta .name { margin-right: auto; }
+  .sta .name { margin-right: auto; border: 0; background: none; padding: 0 4px; color: inherit; border-radius: 3px; text-align: left;
+    overflow: hidden; text-overflow: ellipsis; }
+  .sta .name:hover { color: var(--accent); }
+  .sta.on .badge { border-color: var(--accent); color: var(--accent); }
   .sta .badge { font-variant-numeric: tabular-nums; }
-  .chan { gap: 6px; padding: 0 10px 0 36px; cursor: pointer; }
+  .chan { gap: 6px; width: 100%; padding: 0 10px 0 22px; cursor: pointer; border: 0; border-radius: 0; background: none;
+    color: inherit; text-align: left; }
+  .chan .mark { flex: none; width: 14px; color: var(--accent); font-weight: 700; }
+  .chan.on { background: color-mix(in srgb, var(--accent) 8%, transparent); }
   .chan .fmt { margin-left: auto; color: var(--muted); font-size: 12px; }
   .chan .label { font-size: 11px; padding: 0 5px; border-radius: 3px; background: var(--chip-bg); color: var(--chip-text); cursor: help; }
   .chan.stale { color: var(--muted); }
@@ -584,10 +614,10 @@
     button { min-height: 36px; }
     .sta .twisty { min-height: 0; width: 28px; align-self: stretch; }
     .trace .tools button { min-height: 0; line-height: 21px; }
-    .sta input, .chan input, #settings input[type=checkbox], aside input[type=checkbox] {
+    #settings input[type=checkbox], aside input[type=checkbox] {
       width: 18px; height: 18px;
     }
-    .chan { padding-left: 42px; }
+    .chan { padding-left: 28px; }
     button.icon { width: 36px; height: 36px; }
     #sidehandle { width: 24px; min-height: 64px; }
     input[type=text], input[type=password], input[type=number], select { font-size: 16px; }
@@ -731,8 +761,8 @@
         <li>The <b>status bar</b> at the bottom. The <b>⚙</b> button at the right of the
           header opens the settings.</li>
       </ul>
-      <p>To start, open a server's card, tick the streams to watch, and press <b>View</b>
-        at the foot of the panel.</p>
+      <p>To start, open a server's card, enter codes (or click a station or stream in its
+        list), press <b>Add</b>, and press <b>View</b> at the foot of the panel.</p>
       <p class="muted">The page speaks SeedLink over WebSocket: version 4 when the server
         offers it, version 3 otherwise. It decodes miniSEED 2 and 3. It loads nothing from
         other sites unless <b>Phase arrivals</b> is on or a station service elsewhere is
@@ -761,17 +791,31 @@
               keep streaming.</li>
           </ul>
           A server that can't be reached says why on its card, with <b>Try again</b>.</li>
-        <li><b>Filter the list</b> with a pattern on <code>NET_STA_LOC_B_S_SS</code>, such
-          as <code>II_PFO</code> or <code>*_B_H_Z</code>. Separate several patterns with
-          spaces or commas, or start a regular expression with <code>~</code>.
-          <b>Select shown</b> ticks every stream the filter shows, and <b>Clear</b>
-          unticks the server's streams.</li>
+        <li><b>Selected</b>, at the top of the card, shows everything selected on the
+          server, a tile for each stream ID or pattern; a pattern's tile (tinted) shows how
+          many streams it matches, and an amber tile names something the server doesn't list.
+          <b>×</b> removes a tile and <b>Clear all</b> removes them all. Patterns are matched
+          again whenever the server's list is loaded.</li>
+        <li><b>Net, Sta, Loc, Chan</b> list the streams their codes match, and <b>Add</b>
+          (or Enter) adds them to the selection. A code matches whole; <code>*</code> stands
+          for any run of characters, <code>?</code> for one and <code>[ZNE]</code> for one
+          of a set. An empty box matches anything, and <code>--</code> in Loc matches an
+          empty location. A three-character Chan, such as <code>BHZ</code>,
+          <code>BH?</code> or <code>BH[ZNE]</code>, stands for its band, source and
+          subsource codes (<code>B_H_Z</code>); any other is used as written. Each box
+          suggests the codes on the server that fit the others, and the line under them shows
+          the pattern, such as <code>II_*_*_B_H_?</code>, and how many streams it matches.
+          <b>Reset</b> empties the boxes.</li>
+        <li><b>The list</b> shows the server's streams, by station, narrowed by the boxes.
+          Selected streams are marked <b>✓</b>, and a station shows how many of its streams
+          are selected. Click a station's name, or a stream, to put its codes in the boxes,
+          then <b>Add</b> to select it.</li>
         <li><b>Idle streams</b>, with no data in the last 10 minutes, are greyed out.
           <b>Hide idle</b> hides them, except those selected.</li>
         <li><b>Labeled copies</b> of a stream, such as small low-latency packets, are
           listed under the same channel with a tag such as <b>LL</b>; hover over the tag
-          for the server's description. In the filter they are
-          <code>NET_STA_LOC_B_S_SS:LABEL</code>, so <code>*:LL</code> matches every LL
+          for the server's description. A pattern lists and selects them only where Chan
+          names the label: <code>BHZ:LL</code>, or <code>:LL</code> alone for every LL
           copy. They need SeedLink v4 and a server that lists them.</li>
         <li><b>Station service (optional)</b> is the fdsnws-station service that gives
           the channels' coordinates and details. Streaming doesn't need it. It is used
@@ -1013,12 +1057,27 @@
           <div id="stationnote" class="note" aria-live="polite"></div>
         </form>
       </details>
-      <div class="tools">
-        <input id="filter" type="search" spellcheck="false" autocomplete="off"
-               placeholder="Filter: II_PFO, *_B_H_Z, *:LL, ~regex" title="Glob on NET_STA_LOC_B_S_SS (labeled copies also as NET_STA_LOC_B_S_SS:LABEL), or a regular expression after ~">
-        <div class="row">
-          <button id="selvisible" class="link" title="Select every stream that matches the filter">Select shown</button>
-          <button id="selnone" class="link" title="Select none of this server's streams">Clear</button>
+      <div id="patternbox">
+        <section id="selection" aria-label="Selected">
+          <div class="selhead">
+            <span class="lbl">Selected</span>
+            <button id="selclear" class="link" type="button" title="Remove everything selected on this server">Clear all</button>
+          </div>
+          <div id="tiles"></div>
+          <div id="selnote">Nothing selected. Enter codes below, or click a station or stream in the list, then Add.</div>
+        </section>
+        <form id="builder" title="Codes may hold wildcards: * any, ? one character, [ZNE] one of a set">
+          <input id="bnet" type="text" spellcheck="false" autocomplete="off" placeholder="Net" aria-label="Network code" list="bnetlist">
+          <input id="bsta" type="text" spellcheck="false" autocomplete="off" placeholder="Sta" aria-label="Station code" list="bstalist">
+          <input id="bloc" type="text" spellcheck="false" autocomplete="off" placeholder="Loc" aria-label="Location code, -- for none" list="bloclist">
+          <input id="bchan" type="text" spellcheck="false" autocomplete="off" placeholder="Chan" aria-label="Channel code" list="bchanlist">
+          <button id="badd" class="primary" type="submit" title="Add the streams listed, by this pattern, to the selection">Add</button>
+          <datalist id="bnetlist"></datalist><datalist id="bstalist"></datalist>
+          <datalist id="bloclist"></datalist><datalist id="bchanlist"></datalist>
+        </form>
+        <div class="brow">
+          <span id="bcount" aria-live="polite"></span>
+          <button id="bclear" class="link" type="button" title="Empty the boxes, listing every stream">Reset</button>
           <label class="idle" title="Hide streams with no data in the last 10 minutes (selected streams stay listed)"><input id="hidestale" type="checkbox"> Hide idle</label>
         </div>
       </div>

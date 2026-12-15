@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Where a filter starts again (a stream's first data, after a gap), traces are drawn
   faded for as long as the filter rings, about two periods of its lowest corner, and
   the readout notes "filter settling".
+- Streams are selected with **Net**, **Sta**, **Loc** and **Chan** boxes on each
+  server's card, with wildcards and suggestions of the server's codes. The boxes narrow
+  the stream list to the streams they match, and **Add** adds them to the selection.
+  Clicking a station or stream in the list fills the boxes.
+- A **Selected** section on each card shows a tile for every stream ID and pattern
+  selected, a pattern's with the number of streams it matches.
+- Stream patterns take `[...]` sets, such as `B_H_[ZNE]`.
 
 ### Changed
 
@@ -24,6 +31,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where they meet: the live data's first stretch is filtered again once the
   history before it arrives. A span or line length change no longer starts the
   filter again either.
+- Patterns in a link now stay in the selection as tiles, rather than being replaced
+  by the streams they matched once the selection changed.
+- Selected streams are marked ✓ in the stream list.
+
+### Removed
+
+- The stream list's checkboxes, **Select shown** and **Clear**: streams are selected
+  with the Net, Sta, Loc and Chan boxes and removed with their tiles (or **Clear all**).
+- The stream list's filter box, with its regular expressions (`~`): the Net, Sta, Loc
+  and Chan boxes filter the list instead.
 
 ## [0.2.0] - 2026-12-13
 

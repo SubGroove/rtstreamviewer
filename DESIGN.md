@@ -159,12 +159,21 @@ defaults' other servers, so a link names exactly the servers it shows. Otherwise
 do. `viewParams` writes `server` whenever the servers differ from the defaults',
 so that rule holds on reload and in a link. A server without an address yet is left out.
 
-Each server's `streams` entries with `*` or `?` are patterns (`patterns`), the
-others IDs (`explicit`). Each stream list load sets that server's selection to the
-IDs and the streams whose whole ID (label included) a pattern matches,
-case-insensitively (`expandPatterns`), so a pattern follows the server connected. A
-hand change to a server's selection drops its patterns: from then on the parameters list
-the streams selected.
+A server's selection is a list of entries (`entries`), its `streams` parameter: stream
+IDs, and patterns, those with `*`, `?` or `[`. The selection is the IDs, listed by the
+server or not (an ID not listed is requested anyway), and the streams whose whole ID
+(label included) a pattern matches, case-insensitively (`expandPatterns`), worked out
+again on each stream list load, so a pattern follows the server connected. Sets in a
+pattern, like its other wildcards, never match the `:` before a label (`globSource`).
+
+There is one way to select: the Net, Sta, Loc and Chan boxes make an entry
+(`codesPattern` in seedlink.js) and **Add** appends it; a tile for each entry removes
+it. The boxes are also the stream list's filter (`streamFilter`), with the same pattern
+and test, so the list shows exactly the streams **Add** would select. The list has no
+checkboxes: a click on a station or stream fills the boxes with its codes, and a full
+set of codes makes a plain ID. Keeping a single path means a selection is always a
+short list of entries to show, put in a link, and remove, with no hand edits to
+reconcile with patterns.
 
 ## Data flow
 

@@ -8,6 +8,7 @@ import {
   SeedLinkSession,
   commandsV3,
   commandsV4,
+  codesPattern,
   discover,
   streamPattern,
   v3Selector,
@@ -336,6 +337,39 @@ test("stream patterns select labeled copies only by their label", () => {
   assert.ok(streamPattern("iu_anmo_?0_b_h_z").test(plain), "case-insensitive, ? one character");
   assert.ok(!streamPattern("IU_ANMO_00_B_H_?").test(labeled));
   assert.ok(!streamPattern("IU.ANMO*").test("IUxANMO_00_B_H_Z"), "other characters are literal");
+});
+
+test("stream patterns take [sets], never matching the label's colon", () => {
+  const id = "IU_ANMO_00_B_H_Z";
+  assert.ok(streamPattern("IU_ANMO_00_B_H_[ZNE]").test(id));
+  assert.ok(streamPattern("IU_ANMO_00_B_H_[zne]").test(id), "case-insensitive");
+  assert.ok(!streamPattern("IU_ANMO_00_B_H_[NE]").test(id));
+  assert.ok(streamPattern("IU_ANMO_[0-1]0_B_H_Z").test(id), "a range");
+  assert.ok(!streamPattern("IU_ANMO_00_B_H_[!Z]").test(id), "negated with !");
+  assert.ok(streamPattern("IU_ANMO_00_B_H_[^N]").test(id), "negated with ^");
+  assert.ok(!streamPattern("IU_ANMO_00_B_H_Z[:]LL").test(`${id}:LL`), "a set never matches :");
+  assert.ok(!streamPattern("IU_ANMO_00_B_H_Z[!X]LL").test(`${id}:LL`), "nor a negated one");
+  assert.ok(streamPattern("IU_ANMO_00_B_H_Z[").test(`${id}[`), "an unclosed [ is literal");
+});
+
+test("codesPattern builds a stream pattern from the codes", () => {
+  assert.equal(codesPattern({}), "*_*_*_*");
+  assert.equal(codesPattern({ net: "iu", sta: " anmo ", loc: "00", chan: "bhz" }), "IU_ANMO_00_B_H_Z");
+  assert.equal(codesPattern({ net: "IU", loc: "--", chan: "BHZ" }), "IU_*__B_H_Z");
+  assert.equal(codesPattern({ chan: "BH?" }), "*_*_*_B_H_?");
+  assert.equal(codesPattern({ chan: "BH[ZNE]" }), "*_*_*_B_H_[ZNE]");
+  assert.equal(codesPattern({ chan: "B*" }), "*_*_*_B*", "only three characters are split");
+  assert.equal(codesPattern({ chan: "*" }), "*_*_*_*");
+  assert.equal(codesPattern({ chan: "*Z" }), "*_*_*_*Z");
+  assert.equal(codesPattern({ chan: "BH*" }), "*_*_*_BH*");
+  assert.equal(codesPattern({ chan: "BHZE" }), "*_*_*_BHZE");
+  assert.equal(codesPattern({ chan: "?" }), "*_*_*_?");
+  assert.equal(codesPattern({ chan: ":LL" }), "*_*_*_*:LL");
+  assert.equal(codesPattern({ chan: "BHZ:ll" }), "*_*_*_B_H_Z:LL");
+  assert.equal(codesPattern({ chan: "B_H_Z" }), "*_*_*_B_H_Z");
+  assert.ok(streamPattern(codesPattern({ net: "IU", chan: "BH[ZN]" })).test("IU_ANMO_00_B_H_Z"));
+  assert.ok(streamPattern(codesPattern({ loc: "--" })).test("XX_STA__H_H_Z"));
+  assert.ok(!streamPattern(codesPattern({ loc: "--" })).test("IU_ANMO_00_B_H_Z"));
 });
 
 /// A session not connected, for reselect's resume points

@@ -54,7 +54,7 @@
 //
 // Copyright 2026 Chad Trabant
 
-import { baseId, discover, labelOf, splitId, streamPattern } from "./lib/seedlink.js";
+import { baseId, codesPattern, discover, labelOf, splitId, streamPattern } from "./lib/seedlink.js";
 import { Plot, colorList, formatLocalTime, formatTime, localLabel, zoneName } from "./lib/plot.js";
 import { SpectrogramTape } from "./lib/spectrogram.js";
 import { HeliData, Helicorder, Snippet, SnippetData, heliColumnMs, lineLayout } from "./lib/helicorder.js";
@@ -210,8 +210,8 @@ const PALETTES = listOf(getComputedStyle(document.documentElement).getPropertyVa
 );
 /// An on/off parameter: 1 or 0, otherwise its built-in default
 const flag = (value, builtIn) => (value === "1" ? true : value === "0" ? false : builtIn);
-/// A stream entry with wildcards, standing for the streams it matches
-const isPattern = (entry) => /[*?]/.test(entry);
+/// A stream entry with wildcards (*, ? or a [set]), standing for the streams it matches
+const isPattern = (entry) => /[*?[]/.test(entry);
 /// The suffix of server n's parameters: "" for the first, then "2", "3"…
 const nth = (n) => (n === 1 ? "" : String(n));
 /// The parameters of the servers after the first
@@ -296,12 +296,12 @@ class Source {
     this.stationNote = { text: "", isError: false }; // what the station service last said
     this.user = ""; // credentials, never in the URL or kept
     this.pass = "";
-    this.explicit = new Set(picks.filter((p) => !isPattern(p))); // the IDs named outright, while there are patterns
-    this.patterns = picks.filter(isPattern); // wildcards from the URL, until the selection is changed by hand
-    this.selected = new Set(this.explicit); // stream IDs to view
+    this.entries = [...new Set(picks)]; // the selection: stream IDs and patterns, each a tile
+    this.matches = new Map(); // entry -> the streams on the list it matches
+    this.selected = new Set(picks.filter((p) => !isPattern(p))); // stream IDs to view: the entries' matches
+    this.codes = { net: "", sta: "", loc: "", chan: "" }; // the pattern builder's boxes, while another card is open
     this.opened = new Set(); // stations the user opened in the list
     this.closed = new Set(); // stations the user closed in the list
-    this.filter = ""; // the filter box, while another card is open
     this.hideIdle = false;
     this.scrollTop = 0;
     this.editing = !url; // the address is being entered
@@ -343,10 +343,9 @@ class Source {
     return user ? `AUTH USERPASS ${user} ${this.pass}` : `AUTH JWT ${this.pass}`;
   }
 
-  /// The streams entry for the URL: the patterns while they hold, else the
-  /// streams selected
+  /// The streams entry for the URL: the selection's IDs and patterns
   picks() {
-    return this.patterns.length ? [...this.explicit, ...this.patterns] : [...this.selected];
+    return [...this.entries];
   }
 }
 
@@ -615,65 +614,192 @@ function makeStream({ id, format, endTime }) {
 
 // ---------------------------------------------------------------- stream list
 
-function filterFn(text) {
-  text = text.trim();
-  if (!text) return () => true;
-  if (text.startsWith("~")) {
-    let re;
-    try {
-      re = new RegExp(text.slice(1), "i");
-    } catch (_) {
-      return () => false;
-    }
-    return (id) => re.test(id);
-  }
-  const tests = text.split(/[\s,]+/).filter(Boolean).map((g) => {
-    if (!isPattern(g)) {
-      const needle = g.toUpperCase();
-      return (id) => id.toUpperCase().includes(needle);
-    }
-    const re = globRegExp(g);
-    return (id) => re.test(id);
-  });
-  return (id) => tests.some((t) => t(id));
-}
-
-/// A whole-string, case-insensitive RegExp for a glob with * and ?
-function globRegExp(glob) {
-  return new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
-}
-
-/// Select the streams on a server's list that its patterns from the URL
-/// match, with the IDs named outright; returns the patterns matching none.
-/// A pattern is matched against the whole ID, label included
-/// (streamPattern: IU_* selects no labeled copies, *:LL the LL ones).
+/// Select the streams a server's entries name: an ID itself, listed by the
+/// server or not (it is requested anyway), and a pattern the streams on its
+/// list it matches.  Returns the patterns matching none.  A pattern is
+/// matched against the whole ID, label included (streamPattern: IU_*
+/// selects no labeled copies, *:LL the LL ones).
 function expandPatterns(src) {
-  if (!src.patterns.length) return [];
-  const tests = src.patterns.map((g) => [g, streamPattern(g)]);
-  const unmatched = new Set(src.patterns);
-  src.selected = new Set(src.explicit);
-  for (const s of src.streams) {
-    for (const [g, re] of tests) {
-      if (re.test(s.id)) {
-        src.selected.add(s.id);
-        unmatched.delete(g);
+  src.selected = new Set();
+  src.matches = new Map();
+  for (const e of src.entries) {
+    if (!isPattern(e)) {
+      src.selected.add(e);
+      src.matches.set(e, src.byId.has(e) ? [e] : []);
+      continue;
+    }
+    const re = streamPattern(e);
+    const ids = src.streams.filter((s) => re.test(s.id)).map((s) => s.id);
+    src.matches.set(e, ids);
+    for (const id of ids) src.selected.add(id);
+  }
+  return src.entries.filter((e) => isPattern(e) && !src.matches.get(e).length);
+}
+
+/// Add a stream ID or pattern to a server's selection
+function addEntry(src, entry) {
+  if (src.entries.some((e) => e.toUpperCase() === entry.toUpperCase())) {
+    message(`${entry} is already selected`);
+    return;
+  }
+  src.entries.push(entry);
+  expandPatterns(src);
+  if (src.loaded) message(src.matches.get(entry).length ? "" : `No streams on the server's list match ${entry}`);
+  selectionChanged();
+}
+
+function removeEntry(src, entry) {
+  src.entries = src.entries.filter((e) => e !== entry);
+  expandPatterns(src);
+  selectionChanged();
+}
+
+/// Show a change to the open server's selection: its tiles, the marks in
+/// the list and the counts
+function selectionChanged() {
+  renderSelection();
+  renderList();
+}
+
+/// The open server's selection, a tile for each ID and pattern, with the
+/// number of streams a pattern matches
+function renderSelection() {
+  const src = openSource();
+  if (!src) return;
+  $("selclear").hidden = !src.entries.length;
+  $("selnote").hidden = src.entries.length > 0;
+  $("tiles").replaceChildren(
+    ...src.entries.map((e) => {
+      const tile = document.createElement("span");
+      const ids = src.matches.get(e) || [];
+      const pattern = isPattern(e);
+      const none = src.loaded && !ids.length;
+      tile.className = `tile${pattern ? " pattern" : ""}${none ? " none" : ""}`;
+      tile.title = !src.loaded
+        ? e
+        : !pattern
+          ? none
+            ? `${e} is not in the server's list: requested anyway`
+            : e
+          : none
+            ? `${e} matches no streams on this server`
+            : `${e} matches ${ids.length.toLocaleString()} stream${ids.length === 1 ? "" : "s"}`;
+      const text = document.createElement("span");
+      text.className = "id";
+      text.textContent = e;
+      tile.append(text);
+      if (pattern && src.loaded) {
+        const n = document.createElement("span");
+        n.className = "n";
+        n.textContent = ids.length.toLocaleString();
+        tile.append(n);
       }
+      const x = document.createElement("button");
+      x.type = "button";
+      x.textContent = "×";
+      x.title = `Remove ${e}`;
+      x.setAttribute("aria-label", `Remove ${e}`);
+      x.onclick = () => removeEntry(src, e);
+      tile.append(x);
+      return tile;
+    }),
+  );
+}
+
+// ---------------------------------------------------------------- pattern builder
+
+const CODE_FIELDS = ["net", "sta", "loc", "chan"];
+const MAX_SUGGESTIONS = 300;
+
+/// The builder's boxes, as typed
+function builderCodes() {
+  return Object.fromEntries(CODE_FIELDS.map((f) => [f, $(`b${f}`).value]));
+}
+
+/// A stream ID's codes as the builder's boxes write them: an empty
+/// location as "--", a channel of single-character codes run together
+function idCodes(id) {
+  const split = splitId(id);
+  if (!split) return null;
+  const [net, sta, loc, ...chan] = split.parts;
+  return { net, sta, loc: loc || "--", chan: chan.join(chan.every((c) => c.length === 1) ? "" : "_") };
+}
+
+/// The builder's pattern, its count of matches and, for each box, the
+/// codes on the open server's list that fit the other boxes
+function updateBuilder() {
+  const src = openSource();
+  if (!src) return;
+  const codes = builderCodes();
+  src.codes = codes;
+  const any = filtering(src);
+  $("badd").disabled = !any;
+  $("bclear").hidden = !any;
+  const glob = codesPattern(codes);
+  const count = $("bcount");
+  count.textContent = any ? glob : "Enter codes to list and add streams";
+  if (!any) {
+    count.title = "";
+    return updateSuggestions(src, codes);
+  }
+  if (!src.loaded) {
+    count.title = "";
+    return;
+  }
+  const re = streamPattern(glob);
+  const n = src.streams.filter((s) => re.test(s.id)).length;
+  count.textContent = `${glob}: ${n ? `${n.toLocaleString()} stream${n === 1 ? "" : "s"}` : "no streams match"}`;
+  updateSuggestions(src, codes);
+}
+
+/// For each box, the codes on the open server's list that fit the other boxes
+function updateSuggestions(src, codes) {
+  if (!src.loaded) return;
+  const plain = { ...codes, chan: codes.chan.replace(/:.*/, "") }; // labels aside
+  const tests = CODE_FIELDS.map((f) => streamPattern(codesPattern({ ...plain, [f]: "" })));
+  const found = CODE_FIELDS.map(() => new Set());
+  for (const s of src.streams) {
+    if (s.label) continue;
+    let c = null;
+    for (let i = 0; i < CODE_FIELDS.length; i++) {
+      if (found[i].size >= MAX_SUGGESTIONS || !tests[i].test(s.id)) continue;
+      c ??= idCodes(s.id);
+      if (c) found[i].add(c[CODE_FIELDS[i]]);
     }
   }
-  return [...unmatched];
+  CODE_FIELDS.forEach((f, i) => {
+    const opts = [...found[i]].sort(byText).map((v) => {
+      const o = document.createElement("option");
+      o.value = v;
+      return o;
+    });
+    $(`b${f}list`).replaceChildren(...opts);
+  });
 }
 
-/// The user is changing a server's selection by hand: from now on it is
-/// the streams ticked, and the URL lists them rather than the patterns
-function editSelection(src) {
-  src.patterns = [];
-  src.explicit = new Set();
+/// Put the open server's builder values in the boxes
+function showBuilder(src) {
+  for (const f of CODE_FIELDS) $(`b${f}`).value = src.codes[f];
+  updateBuilder();
 }
 
-/// Whether a stream passes the filter box and the "Hide idle" box
+/// Fill the boxes with codes from the list (a station's or a stream's),
+/// narrowing the list to them, ready to Add
+function fillCodes(codes) {
+  for (const f of CODE_FIELDS) $(`b${f}`).value = codes[f] || "";
+  updateBuilder();
+  renderList();
+  $("badd").focus({ preventScroll: true });
+}
+
+/// Whether the pattern builder's boxes hold anything: they then filter the list
+const filtering = (src) => Object.values(src.codes).some((v) => v.trim() !== "");
+
+/// Whether a stream passes the pattern builder's boxes, matching just the
+/// streams Add would select, and the "Hide idle" box
 function streamFilter(src) {
-  const match = filterFn(src.filter);
-  return (s) => (match(s.id) || match(s.base)) && !(src.hideIdle && s.idle && !src.selected.has(s.id));
+  const re = filtering(src) ? streamPattern(codesPattern(src.codes)) : null;
+  return (s) => (!re || re.test(s.id)) && !(src.hideIdle && s.idle && !src.selected.has(s.id));
 }
 
 function visibleStreams(src) {
@@ -710,6 +836,7 @@ const list = {
   first: 0,
   last: 0,
   rowH: 24, // px, from --row-h
+  builderOf: null, // the stream list the pattern builder last read
 };
 
 /// Stations start closed; a filter opens the stations it matches
@@ -737,6 +864,11 @@ function renderList() {
   list.src = src;
   if (!src) return;
   $("cardbody").classList.toggle("loaded", src.loaded);
+  renderSelection();
+  if (list.builderOf !== src.streams) {
+    list.builderOf = src.streams;
+    updateBuilder(); // its count and suggestions, from the list now in
+  }
   if (!src.url) {
     el.replaceChildren();
     return;
@@ -768,16 +900,16 @@ function renderList() {
     return;
   }
   const keep = streamFilter(src);
-  const filtering = src.filter.trim() !== "";
+  const narrowed = filtering(src);
   for (const g of src.groups) {
     const shown = g.streams.filter(keep);
     if (!shown.length) continue;
-    const open = stationOpen(src, g.station, filtering);
+    const open = stationOpen(src, g.station, narrowed);
     list.rows.push({ station: g.station, shown, open });
     if (open) for (const s of shown) list.rows.push({ stream: s });
   }
   if (!list.rows.length) {
-    el.replaceChildren(listNote("No streams match the filter."));
+    el.replaceChildren(listNote("No streams match the Net, Sta, Loc and Chan codes."));
     return;
   }
   if (!list.spacer || list.spacer.parentNode !== el) {
@@ -823,23 +955,6 @@ function paintList(force = false) {
   w.style.transform = `translateY(${first * h}px)`;
 }
 
-/// Bring the painted checkboxes in line with the selection
-function syncChecks() {
-  const src = list.src;
-  for (const node of list.window?.children || []) {
-    const r = node._row;
-    const box = node.querySelector("input");
-    if (r.stream) {
-      box.checked = src.selected.has(r.stream.id);
-    } else {
-      const nsel = r.shown.filter((s) => src.selected.has(s.id)).length;
-      box.checked = nsel === r.shown.length;
-      box.indeterminate = nsel > 0 && nsel < r.shown.length;
-    }
-  }
-  updateSelCount();
-}
-
 function toggleStation(station, open) {
   const src = list.src;
   if (open) {
@@ -858,58 +973,50 @@ function toggleStation(station, open) {
 function stationRow(r) {
   const src = list.src;
   const row = document.createElement("div");
-  row.className = "sta";
+  const nsel = r.shown.filter((s) => src.selected.has(s.id)).length;
+  row.className = nsel ? "sta on" : "sta";
   const twisty = document.createElement("button");
   twisty.className = "twisty";
   twisty.textContent = r.open ? "▾" : "▸";
   twisty.title = r.open ? "Hide channels" : "Show channels";
   twisty.setAttribute("aria-expanded", String(r.open));
-  const box = document.createElement("input");
-  box.type = "checkbox";
-  const nsel = r.shown.filter((s) => src.selected.has(s.id)).length;
-  box.checked = nsel === r.shown.length;
-  box.indeterminate = nsel > 0 && nsel < r.shown.length;
-  box.onclick = () => {
-    editSelection(src);
-    for (const s of r.shown) {
-      if (box.checked) src.selected.add(s.id);
-      else src.selected.delete(s.id);
-    }
-    syncChecks();
-  };
-  const name = document.createElement("span");
+  twisty.onclick = () => toggleStation(r.station, !r.open);
+  const name = document.createElement("button");
   name.className = "name";
   name.textContent = r.station;
+  name.title = `List ${r.station}'s streams, ready to add`;
+  const [net, sta] = r.station.split("_");
+  name.onclick = () => fillCodes({ net, sta });
   const n = document.createElement("span");
   n.className = "badge";
-  n.textContent = r.shown.length;
-  row.append(twisty, box, name, n);
-  row.onclick = (ev) => {
-    if (ev.target !== box) toggleStation(r.station, !r.open);
-  };
+  n.textContent = nsel ? `${nsel}/${r.shown.length}` : r.shown.length;
+  n.title = nsel ? `${nsel} of ${r.shown.length} selected` : `${r.shown.length} streams`;
+  row.append(twisty, name, n);
   return row;
 }
 
 function channelRow(s) {
   const src = list.src;
-  const row = document.createElement("label");
-  row.className = s.idle ? "chan stale" : "chan";
-  row.title = s.end ? `${s.id}\nlatest data ${new Date(s.end).toISOString().replace(".000Z", "Z")}` : s.id;
-  const cb = document.createElement("input");
-  cb.type = "checkbox";
-  cb.checked = src.selected.has(s.id);
-  cb.onchange = () => {
-    editSelection(src);
-    if (cb.checked) src.selected.add(s.id);
-    else src.selected.delete(s.id);
-    syncChecks();
+  const row = document.createElement("button");
+  const on = src.selected.has(s.id);
+  row.className = `chan${s.idle ? " stale" : ""}${on ? " on" : ""}`;
+  row.title =
+    `${s.id}${on ? " (selected)" : ""}` +
+    (s.end ? `\nlatest data ${new Date(s.end).toISOString().replace(".000Z", "Z")}` : "") +
+    "\nClick to put its codes in the boxes";
+  row.onclick = () => {
+    const c = idCodes(s.id);
+    if (c) fillCodes({ ...c, chan: s.label ? `${c.chan}:${s.label}` : c.chan });
   };
+  const mark = document.createElement("span");
+  mark.className = "mark";
+  mark.textContent = on ? "✓" : "";
   const fmt = document.createElement("span");
   fmt.className = "fmt";
   fmt.textContent = s.format ? `mseed${s.format}` : "";
   // an empty location code is shown as "--", as in SeedLink v3
   const name = s.rest ? (s.rest.startsWith("_") ? `--${s.rest}` : s.rest) : s.base;
-  row.append(cb, name);
+  row.append(mark, name);
   if (s.label) {
     const tag = document.createElement("span");
     tag.className = "label";
@@ -1028,7 +1135,7 @@ function makeAddButton() {
 function openCard(id) {
   const prev = openSource();
   if (prev) {
-    prev.filter = $("filter").value;
+    prev.codes = builderCodes();
     prev.scrollTop = $("streamlist").scrollTop;
   }
   state.open = id;
@@ -1067,8 +1174,8 @@ function placeBody() {
     return;
   }
   src.el.append(body);
-  $("filter").value = src.filter;
   $("hidestale").checked = src.hideIdle;
+  showBuilder(src);
   renderAddress(src);
   renderList();
   $("streamlist").scrollTop = src.scrollTop;
@@ -1093,6 +1200,7 @@ function renderAddress(src, focus = false) {
   $("user").value = src.user;
   $("pass").value = src.pass;
   $("stationbox").hidden = !src.url;
+  $("patternbox").hidden = !src.url;
   $("stationbox").open = src.stationOpen;
   if (document.activeElement !== $("stationws")) $("stationws").value = src.stationWs;
   $("stationsum").textContent = src.stationWs ? hostOf(src.stationWs) : "None";
@@ -3130,7 +3238,7 @@ function init() {
   $("sideclose").onclick = () => setSide(false);
   // phones: the drawer starts open only when there is nothing to view yet,
   // and Esc or a tap on the traces closes it
-  const selected = state.sources.some((s) => s.selected.size || s.patterns.length);
+  const selected = state.sources.some((s) => s.entries.length);
   setSide(!narrow() || !selected);
   narrowQuery.addEventListener("change", () => setSide(!narrow() || !viewer.running));
   document.addEventListener("keydown", (ev) => {
@@ -3220,27 +3328,33 @@ function init() {
   matchMedia("(pointer: coarse)").addEventListener("change", renderList);
   $("apply").onclick = view;
 
-  let filterTimer = null;
-  $("filter").oninput = () => {
-    openSource().filter = $("filter").value;
-    clearTimeout(filterTimer);
-    filterTimer = setTimeout(renderList, 150);
-  };
   $("hidestale").onchange = () => {
     openSource().hideIdle = $("hidestale").checked;
     renderList();
   };
-  $("selvisible").onclick = () => {
+  $("selclear").onclick = () => {
     const src = openSource();
-    editSelection(src);
-    for (const s of visibleStreams(src)) src.selected.add(s.id);
-    syncChecks();
+    src.entries = [];
+    expandPatterns(src);
+    selectionChanged();
   };
-  $("selnone").onclick = () => {
+  $("bclear").onclick = () => fillCodes({});
+  let builderTimer = null;
+  for (const f of CODE_FIELDS) {
+    $(`b${f}`).oninput = () => {
+      clearTimeout(builderTimer);
+      builderTimer = setTimeout(() => {
+        updateBuilder();
+        renderList();
+      }, 150);
+    };
+  }
+  $("builder").onsubmit = (ev) => {
+    ev.preventDefault();
+    clearTimeout(builderTimer);
+    updateBuilder();
     const src = openSource();
-    editSelection(src);
-    src.selected.clear();
-    syncChecks();
+    if (filtering(src)) addEntry(src, codesPattern(builderCodes()));
   };
   let painting = false;
   $("streamlist").onscroll = () => {
