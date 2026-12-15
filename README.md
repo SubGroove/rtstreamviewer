@@ -115,7 +115,7 @@ booleans and arrays, which may span lines). Anything else, such as a table heade
 reported with its line number in the page and the console, and the file is then not
 used. A page's own URL overrides the defaults one parameter at a time. Each tab
 keeps the changes made to its view, also over the defaults, so a change to
-`defaults.toml` still shows for what was never changed; **Reset view** in the settings
+`defaults.toml` still shows for what was never changed; **Reset viewer to defaults** in the settings
 goes back to the defaults. To select every
 stream, labeled copies included, use `streams = ["*", "*:*"]` (a wildcard does not
 match the `:` of a label).
@@ -171,20 +171,22 @@ make a site palette the default without listing it first, set `colors` in
   `*` stands for any run of characters, `?` for one and `[ZNE]` for one of a set. An
   empty box matches anything, and `--` in Loc an empty location. A three-character
   Chan, such as `BHZ`, `BH?` or `BH[ZNE]`, stands for its band, source and subsource
-  codes (`B_H_Z`); any other is used as written. Labeled copies are listed only where
-  Chan names the label: `BHZ:LL`, or `:LL` alone for every LL copy. Each box suggests
-  the server's codes that fit the others, and the line under them shows the pattern,
-  such as `II_*_*_B_H_?`, and how many streams it matches. **Reset** empties the boxes.
+  codes (`B_H_Z`); any other is used as written. Where the server lists labeled copies,
+  a **Label** choice follows Chan: **No label** (the default: streams without one), one
+  of the server's labels, **Any label**, or **With and without**, which adds two tiles.
+  Each box suggests the server's codes that fit the others, and the line under them
+  shows the pattern, such as `II_*_*_B_H_?`, and how many streams it matches. **Reset** empties the boxes.
 - The list below shows the server's streams by station, narrowed by the boxes.
   Selected streams are marked ✓, and a station shows how many of its streams are
   selected. Clicking a station's name, or a stream, puts its codes in the boxes, ready
   to **Add**. Idle streams (no data in the last 10 minutes) are greyed out, and **Hide
   idle** hides them, except those selected.
-- Select the streams to view and press **View**, at the foot of the panel. While the window's history
+- Select the streams to view and press **View selected**, at the foot of the panel. While the window's history
   loads, a bar above the traces shows how far the streams have filled toward their
   latest data. It goes away once they all have, or once those still loading have sent
   nothing for 10 seconds (streams the server no longer holds, or does not send).
-- Changing the selection and pressing **View** again keeps the streams still
+- **View selected** is dimmed until the selection differs from the streams viewed.
+  Changing the selection and pressing it again keeps the streams still
   selected, with their data, spectrograms and helicorders, and their feeds carry on
   where they left off. Streams no longer selected are taken away, and new ones load
   the window's history as above. Changing a server's SeedLink version or credentials
@@ -225,7 +227,7 @@ make a site palette the default without listing it first, set `colors` in
 - The arrow on the panel's edge (or the `[` key) slides the Data sources panel out of the
   way and back; while it is hidden, the arrow sits at the window's edge with the count
   of streams selected. On a narrow screen such as a phone the panel is a drawer over
-  the traces. It closes when **View** is pressed, on a tap on the traces or on Esc.
+  the traces. It closes when **View selected** is pressed, on a tap on the traces or on Esc.
   On touch screens the list's
   rows and the buttons are larger.
 - **Credentials…**, in a card's ⋯ menu, takes a user and password (`AUTH USERPASS`),
@@ -272,7 +274,7 @@ or a press outside it closes it. These change at once, without reconnecting.
 - **Help and documentation**, near the bottom (or the `?` key), opens a description of
   every feature, section by section, with a list of the keys. Esc, **✕** or a press
   outside it closes it.
-- **Reset view**, at the bottom, forgets the changes this tab kept and starts again
+- **Reset viewer to defaults**, at the bottom, forgets the changes this tab kept and starts again
   from the [defaults](#defaults).
 
 ### Spectrograms

@@ -306,11 +306,18 @@
   .tile.none { background: none; color: var(--warn); border-color: var(--warn); }
   .tile button { min-height: 0; padding: 0 7px; line-height: 20px; border: 0; background: none; color: inherit; border-radius: 6px; }
   .tile button:hover { background: var(--hover); }
-  #builder { display: flex; flex-wrap: wrap; gap: 4px; }
-  #builder input { flex: 1 1 0; width: 0; min-width: 0; text-transform: uppercase;
+  #builder { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  #builder .code { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  #builder .code span, #builder .lab span { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+  /* 12px: eight characters fit a quarter of the panel (touch screens keep 16px, below) */
+  #builder input { width: 100%; min-width: 0; padding-left: 4px; padding-right: 4px; font-size: 12px; text-transform: uppercase;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-  #builder input::placeholder { text-transform: none; }
-  #builder button { flex: none; }
+  #builder input::placeholder { text-transform: none; color: var(--muted); opacity: .6; }
+  #builder .brow2 { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; }
+  #builder .lab { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  #builder .lab[hidden] { display: none; }
+  #builder .lab select { min-width: 0; }
+  #builder button { flex: none; margin-left: auto; }
   .brow { display: flex; align-items: center; gap: 4px; min-height: 24px; }
   #bcount { flex: 1; min-width: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted);
     overflow-wrap: anywhere; }
@@ -620,7 +627,7 @@
     .chan { padding-left: 28px; }
     button.icon { width: 36px; height: 36px; }
     #sidehandle { width: 24px; min-height: 64px; }
-    input[type=text], input[type=password], input[type=number], select { font-size: 16px; }
+    input[type=text], input[type=password], input[type=number], select, #builder input { font-size: 16px; }
   }
   @media (hover: none) {
     .trace .tools button { opacity: 1; }
@@ -718,7 +725,7 @@
       Help and documentation</button>
   </div>
   <div class="links">
-    <button id="resetview" type="button" title="Forget this view's changes and start again from the defaults">Reset view</button>
+    <button id="resetview" type="button" title="Forget this view's changes and start again from the defaults">Reset viewer to defaults</button>
   </div>
   <div class="about"></div>
 </div>
@@ -762,7 +769,7 @@
           header opens the settings.</li>
       </ul>
       <p>To start, open a server's card, enter codes (or click a station or stream in its
-        list), press <b>Add</b>, and press <b>View</b> at the foot of the panel.</p>
+        list), press <b>Add</b>, and press <b>View selected</b> at the foot of the panel.</p>
       <p class="muted">The page speaks SeedLink over WebSocket: version 4 when the server
         offers it, version 3 otherwise. It decodes miniSEED 2 and 3. It loads nothing from
         other sites unless <b>Phase arrivals</b> is on or a station service elsewhere is
@@ -814,22 +821,25 @@
           <b>Hide idle</b> hides them, except those selected.</li>
         <li><b>Labeled copies</b> of a stream, such as small low-latency packets, are
           listed under the same channel with a tag such as <b>LL</b>; hover over the tag
-          for the server's description. A pattern lists and selects them only where Chan
-          names the label: <code>BHZ:LL</code>, or <code>:LL</code> alone for every LL
-          copy. They need SeedLink v4 and a server that lists them.</li>
+          for the server's description. Where a server lists any, a <b>Label</b> choice
+          follows Chan: <b>No label</b> (the streams without one), a label such as
+          <b>LL</b>, <b>Any label</b>, or <b>With and without</b>, which adds two tiles.
+          Clicking a labeled stream chooses its label. They need SeedLink v4 and a server
+          that lists them.</li>
         <li><b>Station service (optional)</b> is the fdsnws-station service that gives
           the channels' coordinates and details. Streaming doesn't need it. It is used
           for phase arrivals and for the details shown when hovering over a trace's
           name.</li>
-        <li><b>View</b>, at the foot of the panel, views the streams selected on every
-          server. Pressing it again after changing the selection keeps the streams still
-          selected, with their data, spectrograms and helicorders. The count beside it
+        <li><b>View selected</b>, at the foot of the panel, views the streams selected on every
+          server. It is dimmed until the selection differs from what is viewed. Pressing
+          it again after changing the selection keeps the streams still selected, with
+          their data, spectrograms and helicorders. The count beside it
           turns amber above 500 streams: each stream held takes about 0.5 MB of
           memory.</li>
         <li><b>The arrow</b> on the panel's edge (or <kbd>[</kbd>) hides the panel and
           shows it again. While it is hidden, the arrow shows the count of streams
           selected. On a phone the panel is a drawer over the traces. It closes on
-          <b>View</b>, on a tap on the traces, or on Esc.</li>
+          <b>View selected</b>, on a tap on the traces, or on Esc.</li>
       </ul>
     </section>
 
@@ -956,7 +966,7 @@
         <li><b>Phase arrivals</b> and its services: see
           <a href="#help-phases">Phase arrivals</a>.</li>
         <li><b>Help and documentation</b> (or <kbd>?</kbd>) opens this page.</li>
-        <li><b>Reset view</b> forgets the changes this tab kept and starts again from
+        <li><b>Reset viewer to defaults</b> forgets the changes this tab kept and starts again from
           the defaults.</li>
       </ul>
     </section>
@@ -1013,7 +1023,7 @@
   <div id="cards"></div>
   <div class="sidefoot">
     <span id="selcount">0 selected</span>
-    <button id="apply" class="primary" disabled title="View the streams selected on every server">View</button>
+    <button id="apply" class="primary" disabled title="Select streams to view">View selected</button>
   </div>
   <!-- the open card's body, moved into it by viewer.js; kept here when no card is open -->
   <div id="bodyhome" hidden>
@@ -1067,11 +1077,14 @@
           <div id="selnote">Nothing selected. Enter codes below, or click a station or stream in the list, then Add.</div>
         </section>
         <form id="builder" title="Codes may hold wildcards: * any, ? one character, [ZNE] one of a set">
-          <input id="bnet" type="text" spellcheck="false" autocomplete="off" placeholder="Net" aria-label="Network code" list="bnetlist">
-          <input id="bsta" type="text" spellcheck="false" autocomplete="off" placeholder="Sta" aria-label="Station code" list="bstalist">
-          <input id="bloc" type="text" spellcheck="false" autocomplete="off" placeholder="Loc" aria-label="Location code, -- for none" list="bloclist">
-          <input id="bchan" type="text" spellcheck="false" autocomplete="off" placeholder="Chan" aria-label="Channel code" list="bchanlist">
-          <button id="badd" class="primary" type="submit" title="Add the streams listed, by this pattern, to the selection">Add</button>
+          <label class="code" title="Network code"><span>Net</span><input id="bnet" type="text" spellcheck="false" autocomplete="off" placeholder="any" aria-label="Network code" list="bnetlist"></label>
+          <label class="code" title="Station code"><span>Sta</span><input id="bsta" type="text" spellcheck="false" autocomplete="off" placeholder="any" aria-label="Station code" list="bstalist"></label>
+          <label class="code" title="Location code, -- for none"><span>Loc</span><input id="bloc" type="text" spellcheck="false" autocomplete="off" placeholder="any" aria-label="Location code, -- for none" list="bloclist"></label>
+          <label class="code" title="Channel code, such as BHZ"><span>Chan</span><input id="bchan" type="text" spellcheck="false" autocomplete="off" placeholder="any" aria-label="Channel code, such as BHZ" list="bchanlist"></label>
+          <div class="brow2">
+            <label id="blabelbox" class="lab" hidden title="Labeled copies: which to list and add"><span>Label</span><select id="blabel" aria-label="Labeled copies"></select></label>
+            <button id="badd" class="primary" type="submit" title="Add the streams listed, by this pattern, to the selection">Add</button>
+          </div>
           <datalist id="bnetlist"></datalist><datalist id="bstalist"></datalist>
           <datalist id="bloclist"></datalist><datalist id="bchanlist"></datalist>
         </form>

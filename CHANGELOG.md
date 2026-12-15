@@ -16,13 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Streams are selected with **Net**, **Sta**, **Loc** and **Chan** boxes on each
   server's card, with wildcards and suggestions of the server's codes. The boxes narrow
   the stream list to the streams they match, and **Add** adds them to the selection.
-  Clicking a station or stream in the list fills the boxes.
+  Clicking a station or stream in the list fills the boxes. Where the server lists
+  labeled copies, a **Label** choice follows Chan: no label, one of the server's
+  labels, any label, or with and without.
 - A **Selected** section on each card shows a tile for every stream ID and pattern
   selected, a pattern's with the number of streams it matches.
 - Stream patterns take `[...]` sets, such as `B_H_[ZNE]`.
 
 ### Changed
 
+- **View** is now **View selected**, and is dimmed until the selection differs from
+  the streams viewed.
 - Each browser tab keeps its own view, so tabs showing different views no longer
   overwrite each other; a reload brings a tab's view back, and a new tab starts from
   the defaults or its link. The theme is still shared by all tabs. A view kept by an

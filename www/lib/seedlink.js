@@ -102,14 +102,16 @@ function chanUnits(chan) {
 /// stands for any; a location of "--" for the empty one.  A channel of
 /// exactly three characters, such as BHZ, BH? or BH[ZNE], has its band,
 /// source and subsource split (B_H_Z); any other is taken as written (B_H_Z,
-/// B*, *).  A ":LABEL" after it selects that labeled copy.
-export function codesPattern({ net = "", sta = "", loc = "", chan = "" } = {}) {
+/// B*, *).  A label, a code or *, selects those labeled copies (":LABEL"
+/// after the channel), as does a ":LABEL" typed after the channel itself;
+/// with neither, only streams without a label match.
+export function codesPattern({ net = "", sta = "", loc = "", chan = "", label = "" } = {}) {
   const code = (v) => v.trim().toUpperCase();
   let c = code(chan);
-  let label = "";
+  let lab = code(label) ? `:${code(label)}` : "";
   const colon = c.indexOf(":");
   if (colon >= 0) {
-    label = c.slice(colon);
+    lab ||= c.slice(colon);
     c = c.slice(0, colon);
   }
   const units = chanUnits(c);
@@ -118,7 +120,7 @@ export function codesPattern({ net = "", sta = "", loc = "", chan = "" } = {}) {
   if (units.length === 3 && !units.includes("*")) c = units.join("_");
   else if (!c) c = "*";
   const l = code(loc);
-  return `${code(net) || "*"}_${code(sta) || "*"}_${l === "--" ? "" : l || "*"}_${c}${label}`;
+  return `${code(net) || "*"}_${code(sta) || "*"}_${l === "--" ? "" : l || "*"}_${c}${lab}`;
 }
 
 /// Split "NET_STA_LOC_B_S_SS" into station "NET_STA" and the rest

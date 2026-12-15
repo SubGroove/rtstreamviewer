@@ -367,6 +367,11 @@ test("codesPattern builds a stream pattern from the codes", () => {
   assert.equal(codesPattern({ chan: ":LL" }), "*_*_*_*:LL");
   assert.equal(codesPattern({ chan: "BHZ:ll" }), "*_*_*_B_H_Z:LL");
   assert.equal(codesPattern({ chan: "B_H_Z" }), "*_*_*_B_H_Z");
+  assert.equal(codesPattern({ chan: "BHZ", label: "ll" }), "*_*_*_B_H_Z:LL");
+  assert.equal(codesPattern({ label: "*" }), "*_*_*_*:*");
+  assert.equal(codesPattern({ chan: "BHZ:XX", label: "LL" }), "*_*_*_B_H_Z:LL", "the label field comes first");
+  assert.ok(streamPattern(codesPattern({ label: "*" })).test("IU_ANMO_00_B_H_Z:LL"));
+  assert.ok(!streamPattern(codesPattern({ label: "*" })).test("IU_ANMO_00_B_H_Z"));
   assert.ok(streamPattern(codesPattern({ net: "IU", chan: "BH[ZN]" })).test("IU_ANMO_00_B_H_Z"));
   assert.ok(streamPattern(codesPattern({ loc: "--" })).test("XX_STA__H_H_Z"));
   assert.ok(!streamPattern(codesPattern({ loc: "--" })).test("IU_ANMO_00_B_H_Z"));

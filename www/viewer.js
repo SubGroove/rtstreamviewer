@@ -299,7 +299,7 @@ class Source {
     this.entries = [...new Set(picks)]; // the selection: stream IDs and patterns, each a tile
     this.matches = new Map(); // entry -> the streams on the list it matches
     this.selected = new Set(picks.filter((p) => !isPattern(p))); // stream IDs to view: the entries' matches
-    this.codes = { net: "", sta: "", loc: "", chan: "" }; // the pattern builder's boxes, while another card is open
+    this.codes = { net: "", sta: "", loc: "", chan: "", label: "" }; // the pattern builder's boxes, while another card is open
     this.opened = new Set(); // stations the user opened in the list
     this.closed = new Set(); // stations the user closed in the list
     this.hideIdle = false;
@@ -636,15 +636,18 @@ function expandPatterns(src) {
   return src.entries.filter((e) => isPattern(e) && !src.matches.get(e).length);
 }
 
-/// Add a stream ID or pattern to a server's selection
-function addEntry(src, entry) {
-  if (src.entries.some((e) => e.toUpperCase() === entry.toUpperCase())) {
-    message(`${entry} is already selected`);
+/// Add stream IDs or patterns to a server's selection, each a tile; those
+/// already selected are left as they are
+function addEntries(src, adds) {
+  const fresh = adds.filter((a) => !src.entries.some((e) => e.toUpperCase() === a.toUpperCase()));
+  if (!fresh.length) {
+    message(`${adds.join(" and ")} ${adds.length > 1 ? "are" : "is"} already selected`);
     return;
   }
-  src.entries.push(entry);
+  src.entries.push(...fresh);
   expandPatterns(src);
-  if (src.loaded) message(src.matches.get(entry).length ? "" : `No streams on the server's list match ${entry}`);
+  if (src.loaded)
+    message(fresh.some((e) => src.matches.get(e).length) ? "" : `No streams on the server's list match ${fresh.join(" or ")}`);
   selectionChanged();
 }
 
@@ -710,10 +713,55 @@ function renderSelection() {
 
 const CODE_FIELDS = ["net", "sta", "loc", "chan"];
 const MAX_SUGGESTIONS = 300;
+const BOTH = "+"; // the Label choice for streams with a label and without
 
-/// The builder's boxes, as typed
+/// The builder's boxes, as typed, and its Label choice: "" for streams
+/// without a label, a label, * for any or BOTH
 function builderCodes() {
-  return Object.fromEntries(CODE_FIELDS.map((f) => [f, $(`b${f}`).value]));
+  const codes = Object.fromEntries(CODE_FIELDS.map((f) => [f, $(`b${f}`).value]));
+  codes.label = $("blabelbox").hidden ? "" : $("blabel").value;
+  return codes;
+}
+
+/// The codes with a ":LABEL" typed in Chan taken as the label (the Label
+/// choice comes first)
+function splitLabel(codes) {
+  const i = codes.chan.indexOf(":");
+  if (i < 0) return codes;
+  return { ...codes, chan: codes.chan.slice(0, i), label: codes.label || codes.chan.slice(i + 1) };
+}
+
+/// The patterns the builder makes: one, or for BOTH one without a label
+/// and one for any
+function builderGlobs(codes) {
+  const c = splitLabel(codes);
+  return c.label === BOTH
+    ? [codesPattern({ ...c, label: "" }), codesPattern({ ...c, label: "*" })]
+    : [codesPattern(c)];
+}
+
+/// A test of a stream ID against patterns: whether any matches it
+function matcher(globs) {
+  const res = globs.map(streamPattern);
+  return (id) => res.some((re) => re.test(id));
+}
+
+/// The Label choices for a server: its labels, each titled with the
+/// server's description, between "No label" and "Any label" / "With and
+/// without"; hidden when its list has none.  The choice is kept when it is
+/// still there, else "No label".
+function updateLabels(src, value = $("blabel").value) {
+  const box = $("blabel");
+  const labels = [...new Set(src.streams.map((s) => s.label).filter(Boolean))].sort(byText);
+  $("blabelbox").hidden = !labels.length;
+  box.replaceChildren(
+    Object.assign(new Option("No label", ""), { title: "Streams without a label" }),
+    ...labels.map((l) => Object.assign(new Option(l, l), { title: src.filters[l] || `The ${l} copies` })),
+    Object.assign(new Option("Any label", "*"), { title: "Labeled copies, any label" }),
+    Object.assign(new Option("With and without", BOTH), { title: "Streams without a label and labeled copies: two tiles" }),
+  );
+  box.value = value;
+  if (box.selectedIndex < 0) box.value = "";
 }
 
 /// A stream ID's codes as the builder's boxes write them: an empty
@@ -735,7 +783,7 @@ function updateBuilder() {
   const any = filtering(src);
   $("badd").disabled = !any;
   $("bclear").hidden = !any;
-  const glob = codesPattern(codes);
+  const glob = builderGlobs(codes).join(" + ");
   const count = $("bcount");
   count.textContent = any ? glob : "Enter codes to list and add streams";
   if (!any) {
@@ -746,8 +794,8 @@ function updateBuilder() {
     count.title = "";
     return;
   }
-  const re = streamPattern(glob);
-  const n = src.streams.filter((s) => re.test(s.id)).length;
+  const test = matcher(builderGlobs(codes));
+  const n = src.streams.filter((s) => test(s.id)).length;
   count.textContent = `${glob}: ${n ? `${n.toLocaleString()} stream${n === 1 ? "" : "s"}` : "no streams match"}`;
   updateSuggestions(src, codes);
 }
@@ -755,14 +803,13 @@ function updateBuilder() {
 /// For each box, the codes on the open server's list that fit the other boxes
 function updateSuggestions(src, codes) {
   if (!src.loaded) return;
-  const plain = { ...codes, chan: codes.chan.replace(/:.*/, "") }; // labels aside
-  const tests = CODE_FIELDS.map((f) => streamPattern(codesPattern({ ...plain, [f]: "" })));
+  const plain = splitLabel(codes); // a label typed in Chan kept when Chan is left out
+  const tests = CODE_FIELDS.map((f) => matcher(builderGlobs({ ...plain, [f]: "" })));
   const found = CODE_FIELDS.map(() => new Set());
   for (const s of src.streams) {
-    if (s.label) continue;
     let c = null;
     for (let i = 0; i < CODE_FIELDS.length; i++) {
-      if (found[i].size >= MAX_SUGGESTIONS || !tests[i].test(s.id)) continue;
+      if (found[i].size >= MAX_SUGGESTIONS || !tests[i](s.id)) continue;
       c ??= idCodes(s.id);
       if (c) found[i].add(c[CODE_FIELDS[i]]);
     }
@@ -780,6 +827,7 @@ function updateSuggestions(src, codes) {
 /// Put the open server's builder values in the boxes
 function showBuilder(src) {
   for (const f of CODE_FIELDS) $(`b${f}`).value = src.codes[f];
+  updateLabels(src, src.codes.label);
   updateBuilder();
 }
 
@@ -787,6 +835,8 @@ function showBuilder(src) {
 /// narrowing the list to them, ready to Add
 function fillCodes(codes) {
   for (const f of CODE_FIELDS) $(`b${f}`).value = codes[f] || "";
+  $("blabel").value = codes.label || "";
+  if ($("blabel").selectedIndex < 0) $("blabel").value = "";
   updateBuilder();
   renderList();
   $("badd").focus({ preventScroll: true });
@@ -798,8 +848,8 @@ const filtering = (src) => Object.values(src.codes).some((v) => v.trim() !== "")
 /// Whether a stream passes the pattern builder's boxes, matching just the
 /// streams Add would select, and the "Hide idle" box
 function streamFilter(src) {
-  const re = filtering(src) ? streamPattern(codesPattern(src.codes)) : null;
-  return (s) => (!re || re.test(s.id)) && !(src.hideIdle && s.idle && !src.selected.has(s.id));
+  const test = filtering(src) ? matcher(builderGlobs(src.codes)) : null;
+  return (s) => (!test || test(s.id)) && !(src.hideIdle && s.idle && !src.selected.has(s.id));
 }
 
 function visibleStreams(src) {
@@ -867,6 +917,7 @@ function renderList() {
   renderSelection();
   if (list.builderOf !== src.streams) {
     list.builderOf = src.streams;
+    updateLabels(src);
     updateBuilder(); // its count and suggestions, from the list now in
   }
   if (!src.url) {
@@ -1006,7 +1057,7 @@ function channelRow(s) {
     "\nClick to put its codes in the boxes";
   row.onclick = () => {
     const c = idCodes(s.id);
-    if (c) fillCodes({ ...c, chan: s.label ? `${c.chan}:${s.label}` : c.chan });
+    if (c) fillCodes({ ...c, label: s.label });
   };
   const mark = document.createElement("span");
   mark.className = "mark";
@@ -1021,7 +1072,7 @@ function channelRow(s) {
     const tag = document.createElement("span");
     tag.className = "label";
     tag.textContent = s.label;
-    tag.title = src.filters[s.label] || `labeled copy, selected with :${s.label}`;
+    tag.title = src.filters[s.label] || `labeled copy: choose ${s.label} under Label`;
     row.append(tag);
   }
   row.append(fmt);
@@ -1040,8 +1091,42 @@ function updateSelCount() {
       : "";
   el.classList.toggle("many", total > MANY_STREAMS);
   $("sidecount").textContent = total ? total.toLocaleString() : "";
-  $("apply").disabled = total === 0 && !viewer.feeds.size;
+  const apply = $("apply");
+  apply.disabled = !viewChanges();
+  apply.title = apply.disabled
+    ? viewer.feeds.size
+      ? "The streams selected are the ones viewed: change the selection to view others"
+      : "Select streams to view"
+    : viewer.feeds.size
+      ? "View the streams now selected on every server, in place of those viewed"
+      : "View the streams selected on every server";
   for (const s of state.sources) updateCard(s);
+}
+
+/// Whether View would change what is viewed: a server's streams to view
+/// are not those its feed asks for, its feed would start again (a new
+/// address, protocol or credentials) or stop, or a server not yet listed
+/// has streams selected
+function viewChanges() {
+  for (const feed of viewer.feeds.values()) if (!sourceById(feed.src.id)) return true; // server removed
+  for (const src of state.sources) {
+    const feed = viewer.feeds.get(src.id);
+    if (!src.loaded) {
+      // listed first on View; a feed whose list fails to load is left as it is
+      if (src.url && src.selected.size && (!feed || feed.url !== src.url || feed.auth !== src.authCommand()))
+        return true;
+      continue;
+    }
+    const keys = linksOf(src.selected, src.version).flatMap((l) => l.ids.map((id) => keyOf(src.id, id)));
+    if (!keys.length) {
+      if (feed) return true; // would stop
+      continue;
+    }
+    if (!feed || !feed.matches(src) || keys.length !== feed.keys.length) return true;
+    const had = new Set(feed.keys);
+    if (keys.some((k) => !had.has(k))) return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------- cards
@@ -2840,7 +2925,7 @@ function showPlaceholder(note = "") {
   }
   const how = document.createElement("p");
   how.innerHTML =
-    "Choose streams in the <b>Data sources</b> panel and press <b>View</b>; " +
+    "Choose streams in the <b>Data sources</b> panel and press <b>View selected</b>; " +
     "<b>Add server</b> brings in streams from another server beside them. " +
     "History for the chosen window is drawn first, then new data scrolls in as it arrives.";
   p.append(how);
@@ -3214,8 +3299,15 @@ function init() {
     const src = openSource();
     if (src) src.stationOpen = $("stationbox").open;
   };
-  $("user").oninput = () => (openSource().user = $("user").value);
-  $("pass").oninput = () => (openSource().pass = $("pass").value);
+  // new credentials start a viewed server again on View
+  $("user").oninput = () => {
+    openSource().user = $("user").value;
+    updateSelCount();
+  };
+  $("pass").oninput = () => {
+    openSource().pass = $("pass").value;
+    updateSelCount();
+  };
   for (const b of $("cardmenu").querySelectorAll("button[data-act]")) b.onclick = () => menuAction(b.dataset.act);
   $("forcev3").onchange = () => {
     const src = menu.src;
@@ -3340,6 +3432,10 @@ function init() {
   };
   $("bclear").onclick = () => fillCodes({});
   let builderTimer = null;
+  $("blabel").onchange = () => {
+    updateBuilder();
+    renderList();
+  };
   for (const f of CODE_FIELDS) {
     $(`b${f}`).oninput = () => {
       clearTimeout(builderTimer);
@@ -3354,7 +3450,7 @@ function init() {
     clearTimeout(builderTimer);
     updateBuilder();
     const src = openSource();
-    if (filtering(src)) addEntry(src, codesPattern(builderCodes()));
+    if (filtering(src)) addEntries(src, builderGlobs(builderCodes()));
   };
   let painting = false;
   $("streamlist").onscroll = () => {

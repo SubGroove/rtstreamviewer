@@ -78,8 +78,9 @@ server; each source keeps its own filter text, scroll position and opened
 stations. The card open, by its place in the list (0 for none), is kept in
 sessionStorage (`rtstreamviewer.open:` and the path) for a reload of the tab,
 apart from the view so a link doesn't carry it; the first card opens when that place is
-gone. Selections are per source; **View** at the panel's foot applies them
-all. A server added starts as a card asking for an address, with the page's own
+gone. Selections are per source; **View selected** at the panel's foot applies them
+all, and is disabled while they would change nothing (`viewChanges`: the same keys
+asked for of each server, on the same address, protocol and credentials). A server added starts as a card asking for an address, with the page's own
 server and the well-known ones offered.
 
 - **Keys.** Inside the page a stream is `SOURCE/ID`: the source's id (1, 2, …,
@@ -123,7 +124,7 @@ sender's. Every change, and the opening itself, saves the view again (`saveView`
 With several tabs open, the last change made in any of them is the one kept.
 **Copy link** in the settings builds the page's address with the same parameters
 (`viewLink`). Where the clipboard is refused (plain HTTP from another host is not a
-secure context), the link is shown to copy by hand. **Reset view** forgets the kept
+secure context), the link is shown to copy by hand. **Reset viewer to defaults** forgets the kept
 view and reloads.
 
 Before anything is read, the page fetches
@@ -166,8 +167,10 @@ server or not (an ID not listed is requested anyway), and the streams whose whol
 again on each stream list load, so a pattern follows the server connected. Sets in a
 pattern, like its other wildcards, never match the `:` before a label (`globSource`).
 
-There is one way to select: the Net, Sta, Loc and Chan boxes make an entry
-(`codesPattern` in seedlink.js) and **Add** appends it; a tile for each entry removes
+There is one way to select: the Net, Sta, Loc and Chan boxes, with the Label choice
+shown when the server lists labeled copies, make an entry (`codesPattern` in seedlink.js;
+a label becomes the `:LABEL` suffix, "Any label" `:*`, and "With and without" makes two
+entries, `builderGlobs`) and **Add** appends it; a tile for each entry removes
 it. The boxes are also the stream list's filter (`streamFilter`), with the same pattern
 and test, so the list shows exactly the streams **Add** would select. The list has no
 checkboxes: a click on a station or stream fills the boxes with its codes, and a full
