@@ -536,6 +536,21 @@ function hostOf(url) {
   }
 }
 
+/// Name the phase marks under the pointer in a pop-up beside it, within the
+/// pop-up's parent; hidden without any.  at: {marks, x, y} (px in the parent),
+/// or nothing
+function showMarkTip(tip, at) {
+  tip.hidden = !at?.marks.length;
+  if (tip.hidden) return;
+  tip.textContent = at.marks.map((m) => `${m.phase}  ${m.text}`).join("\n");
+  // right of and below the pointer, or the other side where it doesn't fit
+  const place = (p, size, room) => Math.round(Math.max(0, Math.min(room - size, p + 12 + size > room ? p - 12 - size : p + 12)));
+  const { clientWidth, clientHeight } = tip.parentElement;
+  const left = place(at.x, tip.offsetWidth, clientWidth);
+  const top = place(at.y, tip.offsetHeight, clientHeight);
+  tip.style.transform = `translate(${left}px, ${top}px)`;
+}
+
 /// A channel's details for its trace name's tooltip
 function channelTip(c) {
   const fixed = (v, d) => (v === null ? "" : `${+v.toFixed(d)}`);
@@ -2506,28 +2521,30 @@ class Viewer {
     pane.querySelector(".up").onclick = () => gain((g) => g * GAIN_STEP);
     pane.querySelector(".auto").onclick = () => gain(() => 1);
     const when = pane.querySelector(".when");
+    const heliTip = pane.querySelector(".helibox .marktip");
     this.heli = new Helicorder(pane.querySelector(".helibox"), {
       spanMs: this.heliSpanMs,
       lineMs: this.heliLineMs,
-      onHover: (ms, range, marks = []) => {
+      onHover: (ms, range, at) => {
         when.textContent = range
           ? `${rangeText(range[0], range[1])} · ${spanText(range[1] - range[0])}`
           : ms === null
             ? ""
-            : `${formatLocalTime(ms).slice(0, 19)} ${localLabel(ms)} · ${formatTime(ms).slice(0, 19)} UTC` +
-              marks.map((m) => ` · ${m.phase} ${m.text}`).join("");
+            : `${formatLocalTime(ms).slice(0, 19)} ${localLabel(ms)} · ${formatTime(ms).slice(0, 19)} UTC`;
+        showMarkTip(heliTip, at);
       },
       onSelect: (t0, t1) => this.openZoom(state.tab, t0, t1),
     });
     const dialog = pane.querySelector("dialog.zoom");
     const readout = dialog.querySelector(".readout");
+    const zoomTip = dialog.querySelector(".marktip");
     this.snippet = new Snippet(dialog.querySelector(".zoombox"), {
       onHover: (h) => {
         readout.textContent = !h
           ? ""
           : `${formatLocalTime(h.t)} · ${formatTime(h.t)} UTC` +
-            (h.value === null ? "" : ` · ${Number.isInteger(h.value) ? h.value : h.value.toPrecision(6)}`) +
-            h.marks.map((m) => ` · ${m.phase} ${m.text}`).join("");
+            (h.value === null ? "" : ` · ${Number.isInteger(h.value) ? h.value : h.value.toPrecision(6)}`);
+        showMarkTip(zoomTip, h);
       },
     });
     const step = (dir) => {

@@ -193,7 +193,7 @@ export class Plot {
     this.smooth = !!options.smooth;
     this.delay = !!options.delay;
     this.oneColor = options.oneColor ?? true; // every trace in the palette's first colour
-    this.hoverOn = !!options.readout; // the crosshair and readout under the pointer
+    this.readoutOn = !!options.readout; // the crosshair and readout under the pointer; off, only its markers' text
     this.lag = 0; // how late data arrives, ms: a decaying maximum
     this.shownLag = 0; // how far the view trails the clock, ms
     this.lastTick = 0; // clock at the last frame
@@ -532,7 +532,7 @@ export class Plot {
 
   /// Mark times on a trace (predicted phase arrivals): each a line across
   /// the plot area labeled at its foot with its `phase` ("P" or "S"); `text` describes
-  /// it in the readout.  Replaces the trace's markers.
+  /// it under the pointer.  Replaces the trace's markers.
   setMarkers(key, markers) {
     const t = this.traces.get(key);
     if (!t) return;
@@ -542,6 +542,7 @@ export class Plot {
     if (same) return;
     t.markers = next;
     t.full = true;
+    if (this.hover?.key === key) this.showHover();
     this.request();
   }
 
@@ -586,8 +587,8 @@ export class Plot {
 
   setOptions({ demean, detrend, shared, smooth, delay, readout, oneColor }) {
     if (readout !== undefined) {
-      this.hoverOn = readout;
-      if (!readout) this.clearHover();
+      this.readoutOn = readout;
+      if (this.hover) this.showHover();
     }
     if (demean !== undefined) this.demean = demean;
     if (detrend !== undefined) this.detrend = detrend;
@@ -1204,7 +1205,6 @@ export class Plot {
   }
 
   setHover(clientX, clientY) {
-    if (!this.hoverOn) return;
     const box = this.el.getBoundingClientRect();
     const row = document.elementFromPoint(clientX, clientY)?.closest?.(".trace");
     this.hover = {
@@ -1221,6 +1221,8 @@ export class Plot {
     this.readout.hidden = true;
   }
 
+  /// The crosshair and readout at the pointer; with the readout off, only
+  /// the text of the markers there, in the same box
   showHover() {
     const h = this.hover;
     const t = h && this.timeAt(h.x);
@@ -1229,11 +1231,11 @@ export class Plot {
       this.readout.hidden = true;
       return;
     }
-    this.crosshair.hidden = false;
+    this.crosshair.hidden = !this.readoutOn;
     this.crosshair.style.transform = `translateX(${Math.round(h.x)}px)`;
-    const lines = [`${formatLocalTime(t)} ${localLabel(t)}`, `${formatTime(t)} UTC`];
+    const lines = this.readoutOn ? [`${formatLocalTime(t)} ${localLabel(t)}`, `${formatTime(t)} UTC`] : [];
     const tr = h.key && this.traces.get(h.key);
-    if (tr) {
+    if (tr && this.readoutOn) {
       const s = tr.data.valueAt(t);
       if (s) {
         const v = s.value - offAt(tr.off, s.t);
@@ -1249,8 +1251,14 @@ export class Plot {
       } else {
         lines.push(`${tr.title}  no data`);
       }
+    }
+    if (tr) {
       const near = (MARKER_HIT * this.spanMs) / this.plotWidth();
       for (const m of tr.markers) if (Math.abs(m.ms - t) <= near) lines.push(`${m.phase}  ${m.text}`);
+    }
+    if (!lines.length) {
+      this.readout.hidden = true;
+      return;
     }
     const text = lines.join("\n");
     this.readout.textContent = text;
@@ -1262,7 +1270,7 @@ export class Plot {
       this.readoutW = this.readout.offsetWidth;
     }
     const w = this.readoutW;
-    const left = h.x + 12 + w > this.el.clientWidth ? h.x - 12 - w : h.x + 12;
+    const left = Math.max(0, h.x + 12 + w > this.el.clientWidth ? h.x - 12 - w : h.x + 12);
     this.readout.style.transform = `translate(${Math.round(left)}px, ${Math.round(h.y + 12)}px)`;
   }
 

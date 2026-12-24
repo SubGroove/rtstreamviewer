@@ -589,8 +589,9 @@ length (`lineLayout`), the newest at the bottom.
   station coordinates held), set again whenever those change. The helicorder
   draws each as a tick across its line's band, labeled P or S only when the
   lines are 12 px apart or more; the popup draws full-height lines labeled
-  at the foot, as `Plot` does. Both name the marks within 4 px of the
-  pointer in their hover text. While a helicorder is open, events are asked
+  at the foot, as `Plot` does. Both pass the marks within 4 px of the
+  pointer to their `onHover` with its position, and `viewer.js` names them in
+  a pop-up beside it (`showMarkTip`), kept within the plot. While a helicorder is open, events are asked
   for back over its span and a line, not only 1.5 Time ranges, and asked
   again when the first helicorder opens or the span changes.
 - **Earthquake banner.** Under the view shown, `#quakes` lists the events
@@ -663,8 +664,9 @@ the view's parameters: `stationws`, `stationws2` and on, as for the servers).
   stream's name covers the top left). A tile range draws every mark whose line
   or label reaches into it, clipped, so a column is drawn the same however the
   range is cut. New marks redraw the trace in full; unchanged ones are
-  ignored. The readout names the event of a mark within 4 px of the pointer.
-  Helicorders are not marked.
+  ignored. The event of a mark within 4 px of the pointer is named in the readout,
+  or with Readout off in the same box alone, without the crosshair.
+  Helicorders take the same marks (see "Phase arrivals" above).
 
 C ringserver serves no fdsnws-station: with the page in its `web_root`, the
 station service must be another site's (or none).

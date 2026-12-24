@@ -338,8 +338,9 @@ export function heliColumnMs(lineMs, pixels) {
 
 /// Draws a HeliData, as lines of the span ending now
 ///
-/// options: {spanMs, lineMs, onHover(ms|null, [t0, t1] while dragging),
-///           onSelect(t0, t1)}
+/// options: {spanMs, lineMs, onHover(ms|null, [t0, t1] while dragging,
+///           {marks, x, y}: the phase marks near the pointer and its place
+///           on the canvas, CSS px, when not dragging), onSelect(t0, t1)}
 export class Helicorder {
   constructor(container, options) {
     this.el = container;
@@ -434,7 +435,8 @@ export class Helicorder {
     if (!d || d.id !== e.pointerId) {
       if (!d) {
         const t = this.timeAt(e);
-        this.onHover(t, null, this.marksAt(t));
+        const box = this.canvas.getBoundingClientRect();
+        this.onHover(t, null, { marks: this.marksAt(t), x: e.clientX - box.left, y: e.clientY - box.top });
       }
       return;
     }
@@ -460,6 +462,7 @@ export class Helicorder {
   /// Show `data` (a HeliData, or null)
   setData(data) {
     this.data = data;
+    this.onHover(null);
     this.request(true);
   }
 
@@ -838,13 +841,15 @@ const SNIP_B = 32; // the time axis: local over UTC
 /// Draws a SnippetData: its samples over its range, scaled to fit, with an
 /// amplitude axis, a time axis and, under the pointer, a crosshair
 ///
-/// options: {onHover({t, value}|null)}
+/// options: {onHover({t, value, marks, x, y}|null)}: the time and sample under
+/// the pointer, the phase marks near it, and its place on the canvas, CSS px
 export class Snippet {
   constructor(container, options = {}) {
     this.el = container;
     this.onHover = options.onHover || (() => {});
     this.data = null;
     this.hoverT = null;
+    this.hoverY = null;
     this.filter = null; // from parseFilter
     this.marks = []; // phase marks, by time: [{ms, phase, text}]
     this.markVersion = 0;
@@ -935,13 +940,19 @@ export class Snippet {
   /// The pointer at event e (null: gone): a crosshair and the sample under it
   hoverAt(e) {
     let t = null;
+    let x = 0;
+    let y = null;
     if (e && this.data) {
       const g = this.layout();
-      const px = e.clientX - this.canvas.getBoundingClientRect().left - g.x;
+      const box = this.canvas.getBoundingClientRect();
+      x = e.clientX - box.left;
+      y = e.clientY - box.top;
+      const px = x - g.x;
       if (px >= 0 && px <= g.w) t = this.data.t0 + (px / g.w) * (this.data.t1 - this.data.t0);
     }
-    if (t === this.hoverT) return;
+    if (t === this.hoverT && (t === null || y === this.hoverY)) return;
     this.hoverT = t;
+    this.hoverY = y;
     this.request();
     if (t === null) {
       this.onHover(null);
@@ -949,7 +960,8 @@ export class Snippet {
     }
     const s = this.data.valueAt(t, this.filter);
     const near = (MARKER_HIT * (this.data.t1 - this.data.t0)) / this.layout().w;
-    this.onHover({ t, value: s && Math.abs(s.t - t) <= near ? s.value : null, marks: marksNear(this.marks, t, near) });
+    const value = s && Math.abs(s.t - t) <= near ? s.value : null;
+    this.onHover({ t, value, marks: marksNear(this.marks, t, near), x, y });
   }
 
   draw() {

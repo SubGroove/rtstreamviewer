@@ -466,7 +466,7 @@
   .helibar .history[hidden] { display: none; }
   .helibar .gain { display: flex; gap: 4px; align-items: center; }
   .helibar .gainval { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; }
-  .helibox { flex: 1; min-height: 0; background: var(--plot-bg); }
+  .helibox { position: relative; flex: 1; min-height: 0; background: var(--plot-bg); }
   /* a closer look at the time selected on a helicorder: lib/helicorder.js
      draws in .zoombox */
   dialog.zoom {
@@ -483,7 +483,7 @@
   .zoombar .range { font-variant-numeric: tabular-nums; min-width: 0; text-align: center; }
   .zoombar .close { position: absolute; top: 6px; right: 6px; }
   .zoombar .prev, .zoombar .next { flex: none; padding: 2px 8px; }
-  .zoombox { height: min(320px, 50vh); background: var(--plot-bg); }
+  .zoombox { position: relative; height: min(320px, 50vh); background: var(--plot-bg); }
   .zoomfoot { display: flex; gap: 10px; min-height: 1.4em; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .zoomfoot .status { display: flex; gap: 6px; align-items: center; }
   .zoomfoot .readout { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -554,8 +554,10 @@
     position: absolute; top: 0; bottom: 0; left: 0; width: 0; pointer-events: none;
     border-left: 1px solid rgba(207, 34, 46, .55);
   }
-  #traces .readout {
-    position: absolute; top: 0; left: 0; z-index: 2; pointer-events: none; white-space: pre;
+  /* the readout, and the event of a phase mark under the pointer */
+  #traces .readout, .marktip {
+    position: absolute; top: 0; left: 0; z-index: 2; pointer-events: none;
+    width: max-content; max-width: 100%; box-sizing: border-box; white-space: pre-wrap;
     font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     padding: 3px 6px; background: var(--readout-bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px;
     box-shadow: 0 2px 6px var(--shadow);
@@ -919,8 +921,9 @@
       <p><b>Phase arrivals</b>, in the settings, marks the predicted arrivals of recent
         earthquakes. A red line labeled <b>P</b> marks the first P, and a green line
         labeled <b>S</b> the first S (ak135 model). They appear on the traces, as ticks
-        on helicorder lines, and in a helicorder's closer look. With <b>Readout</b> on,
-        hovering over a mark names the event, its origin time, distance and depth.
+        on helicorder lines, and in a helicorder's closer look. Hovering over
+        a mark names the event, its origin time, distance and depth in a pop-up (on a touch
+        screen, touch and hold on a trace, or tap in the closer look).
         While any marks are in view, a banner at the bottom of the view lists their
         earthquakes, newest first: magnitude, place, origin time, depth and distance
         from the stations shown.</p>
@@ -996,7 +999,7 @@
           focus</dd>
         <dt>Drag, wheel, pinch</dt><dd>Pan and zoom the paused traces</dd>
         <dt>Double-click</dt><dd>Return the paused traces to live</dd>
-        <dt>Touch and hold</dt><dd>The readout, on a touch screen</dd>
+        <dt>Touch and hold</dt><dd>The readout, or a phase mark's event, on a touch screen</dd>
       </dl>
       <p>On touch screens the list's rows and the buttons are larger.</p>
     </section>
@@ -1204,7 +1207,7 @@
       </span>
       <span class="when"></span>
     </div>
-    <div class="helibox"></div>
+    <div class="helibox"><div class="marktip" hidden></div></div>
     <dialog class="zoom" aria-label="The time selected, at full resolution">
       <div class="zoombar viewbar">
         <span class="nav">
@@ -1218,7 +1221,7 @@
         </label>
         <button class="close icon" title="Close (Esc)" aria-label="Close">✕</button>
       </div>
-      <div class="zoombox"></div>
+      <div class="zoombox"><div class="marktip" hidden></div></div>
       <div class="zoomfoot">
         <span class="status"></span>
         <span class="readout"></span>

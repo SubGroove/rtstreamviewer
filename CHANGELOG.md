@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Hovering over a phase arrival mark names its earthquake in a pop-up at the pointer:
+  on the traces also with **Readout** off, and on a helicorder and in its closer look in
+  place of the text in the bar above or the line below.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

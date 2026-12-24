@@ -329,14 +329,15 @@ includes Sn, Sdiff and SKS). An event is marked at a station when it is large en
 for the distance: by default magnitude 2.5 or more within 2°, 4 within 20°, 5 within
 100°, and 6 beyond, where the Earth's core shadows the direct P and S waves.
 **Marked at each station**, in the settings, changes these distances and magnitudes
-(`eventdist` and `eventmag` in a link or `defaults.toml`). With
-**Readout** on, hovering over a mark names the event, its origin time, distance and
-depth.
+(`eventdist` and `eventmag` in a link or `defaults.toml`).
+Hovering over a mark names the event, its origin time, distance and depth in a pop-up
+at the pointer, or in the readout when **Readout** is on. On a touch screen, touch and
+hold.
 
 The same marks appear on helicorders, as a short tick across the line at each
 arrival (labeled when the lines are far enough apart), and in a helicorder's closer
-look, as on the traces. Hovering over a mark there names the event in the bar above,
-or under the closer look.
+look, as on the traces. Hovering over a mark there names the event in the same kind of
+pop-up (on a touch screen, a tap in the closer look).
 
 While any marks are in view, a banner at the bottom of the Waveforms view or the
 helicorder shown lists their earthquakes, newest first: magnitude, place, origin time
