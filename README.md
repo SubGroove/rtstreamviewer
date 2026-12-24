@@ -367,7 +367,9 @@ at a time and scrolls for more, and it disappears when no mark is in view.
   from the smallest magnitude marked, 2.5 by default). Events are asked for only while
   Phase arrivals is on.
 - **Event refresh** is how often the events are asked for again, every 60 seconds by
-  default and at least that, at most once a day (86400 seconds).
+  default and at least that, at most once a day (86400 seconds). While they are asked
+  for, the settings show how long ago they were last received, and **Refresh** there
+  asks for them again now.
 - A line under each service says what it returned or why it failed (a station
   service's in its card, the event service's in the settings). Services on other sites
   must send CORS headers, as EarthScope's and USGS's do.

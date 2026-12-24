@@ -243,9 +243,11 @@ export function parseEventText(text) {
 
 /// Events at or after sinceMs from a GeoJSON feed or an fdsnws-event
 /// service, oldest first: [{id, timeMs, lat, lon, depthKm, mag, place}].
-/// An fdsnws-event service is asked for magnitude minMag and up.
-export async function fetchEvents(url, sinceMs, signal, minMag) {
-  const res = await fetch(eventQueryUrl(url, sinceMs, minMag), { signal }).then(check);
+/// An fdsnws-event service is asked for magnitude minMag and up.  With
+/// `fresh`, a copy in the browser's cache is checked with the service first.
+export async function fetchEvents(url, sinceMs, signal, minMag, fresh = false) {
+  const cache = fresh ? "no-cache" : "default";
+  const res = await fetch(eventQueryUrl(url, sinceMs, minMag), { signal, cache }).then(check);
   if (res.status === 204) return [];
   const text = await res.text();
   const events = text.trimStart().startsWith("{") ? parseGeoJson(JSON.parse(text)) : parseEventText(text);

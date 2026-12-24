@@ -7,6 +7,7 @@ import {
   eventQueryUrl,
   eventShown,
   eventsInView,
+  fetchEvents,
   isFdsnEvent,
   parseEventRule,
   parseEventText,
@@ -201,4 +202,15 @@ test("eventsInView lists each event with a mark in view once, newest first", () 
   assert.deepEqual(eventsInView(marks, 0, 1000), []);
   // the ends of the range are in view
   assert.equal(eventsInView(marks, 9000, 9000).length, 1);
+});
+
+test("fetchEvents checks a cached copy with the service only when fresh", async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    asked.push(options.cache);
+    return new Response('{"features": []}');
+  });
+  assert.deepEqual(await fetchEvents("https://example.org/feed.geojson", 0), []);
+  assert.deepEqual(await fetchEvents("https://example.org/feed.geojson", 0, undefined, 2.5, true), []);
+  assert.deepEqual(asked, ["default", "no-cache"]);
 });

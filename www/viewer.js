@@ -521,6 +521,16 @@ function note(id, text, isError = false) {
   el.classList.toggle("err", isError);
 }
 
+/// How long ago something was, from its age in ms: "42 s ago"
+function ageText(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 2) return "just now";
+  if (s < 60) return `${s} s ago`;
+  const min = Math.floor(s / 60);
+  if (min < 60) return `${min} min ago`;
+  return `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""} ago`;
+}
+
 /// Why a fetch failed; a TypeError is the browser refusing it or the
 /// network failing, which CORS headers missing on the service also cause
 function fetchError(e) {
@@ -1639,12 +1649,16 @@ class Viewer {
     this.ahead = new Set(); // streams said to have records dated ahead of the clock
     this.channels = new Map(); // source id -> stream base ID -> channel details (fdsn.js)
     this.events = []; // recent earthquakes, while Phase arrivals is on
+    this.eventsAt = null; // when they were last fetched, ms
     this.channelFetches = new Map(); // source id -> AbortController of its fetch under way
     this.eventFetch = null;
     this.eventTimer = 0;
     this.bannerTimer = 0; // keeps the earthquake banner in step with the view
     this.bannerText = "";
-    this.statsTimer = setInterval(() => this.showStats(), 1000);
+    this.statsTimer = setInterval(() => {
+      this.showStats();
+      this.showEventAge();
+    }, 1000);
   }
 
   get windowMs() {
@@ -1934,8 +1948,10 @@ class Viewer {
     this.eventFetch?.abort();
     this.eventFetch = null;
     this.events = [];
+    this.eventsAt = null;
     clearInterval(this.eventTimer);
     this.eventTimer = 0;
+    this.showEventAge();
     this.syncBanner();
     this.plot?.destroy();
     this.plot = null;
@@ -2179,58 +2195,82 @@ class Viewer {
   }
 
   /// Ask for events while viewing with Phase arrivals on, now (unless `now` is
-  /// false) and every Event refresh seconds; otherwise drop them
-  syncEvents(now = true) {
+  /// false) and every Event refresh seconds; otherwise drop them.  `fresh`
+  /// is as for loadEvents, for the request made now.
+  syncEvents(now = true, fresh = false) {
     clearInterval(this.eventTimer);
     this.eventTimer = 0;
     if (!this.running || !state.phases) {
       this.eventFetch?.abort();
       this.eventFetch = null;
       this.events = [];
+      this.eventsAt = null;
       note("eventnote", "");
+      this.showEventAge();
       this.updatePhases();
       return;
     }
     this.eventTimer = setInterval(() => {
       if (!document.hidden) this.loadEvents();
     }, state.eventRefresh * 1000);
-    if (now) this.loadEvents();
+    if (now) this.loadEvents(fresh);
   }
 
   /// Ask the event service for the events whose first arrivals may fall in
   /// the data held: from 1.5 Time ranges, or a helicorder's span and a line
   /// while one is open, and EVENT_LOOKBACK_MS ago.  A
-  /// failed refresh keeps the events already shown.
-  async loadEvents() {
+  /// failed refresh keeps the events already shown.  `fresh` passes over the
+  /// browser's cached copy.
+  async loadEvents(fresh = false) {
     this.eventFetch?.abort();
     this.eventFetch = null;
     const url = state.eventWs;
     if (!url) {
       this.events = [];
+      this.eventsAt = null;
+      this.showEventAge();
       note("eventnote", "No event service: no phases to mark");
       this.updatePhases();
       return;
     }
     const ctl = new AbortController();
     this.eventFetch = ctl;
+    this.showEventAge();
     const heliMs = state.helis.length ? this.heliSpanMs + this.heliLineMs : 0;
     const since = Date.now() - Math.max(1.5 * this.windowMs, heliMs) - EVENT_LOOKBACK_MS;
     try {
-      const events = await fetchEvents(url, since, ctl.signal, ruleMinMagnitude(state.eventRule));
+      const events = await fetchEvents(url, since, ctl.signal, ruleMinMagnitude(state.eventRule), fresh);
       if (ctl !== this.eventFetch) return;
       this.events = events;
+      this.eventsAt = Date.now();
       note(
         "eventnote",
         `${events.length} event${events.length === 1 ? "" : "s"} since ${formatTime(since).slice(11, 16)} UTC ` +
-          `from ${hostOf(url)}, at ${formatTime(Date.now()).slice(11, 19)}`,
+          `from ${hostOf(url)}`,
       );
       this.updatePhases();
     } catch (e) {
       if (ctl !== this.eventFetch) return;
       note("eventnote", `Could not get events from ${url}: ${fetchError(e)}`, true);
     } finally {
-      if (ctl === this.eventFetch) this.eventFetch = null;
+      if (ctl === this.eventFetch) {
+        this.eventFetch = null;
+        this.showEventAge();
+      }
     }
+  }
+
+  /// How old the events held are, beside the Refresh button in the settings:
+  /// shown while events are asked for, and updated every second
+  showEventAge() {
+    const on = this.running && state.phases && Boolean(state.eventWs);
+    $("eventage").hidden = !on;
+    if (!on) return;
+    const at = this.eventsAt;
+    const text = this.eventFetch ? "Updating…" : at === null ? "Not yet updated" : `Updated ${ageText(Date.now() - at)}`;
+    const el = $("eventage").firstElementChild;
+    if (el.textContent !== text) el.textContent = text;
+    el.title = at === null ? "" : `Events last received at ${formatTime(at).slice(0, 19)} UTC`;
   }
 
   /// The phase marks on every trace, and on the helicorder and pop-up shown
@@ -3587,8 +3627,10 @@ function init() {
     state.eventWs = url;
     saveView();
     viewer.events = [];
+    viewer.eventsAt = null;
     viewer.syncEvents();
   });
+  $("eventreload").onclick = () => viewer.syncEvents(true, true);
   $("eventrefresh").onchange = () => {
     const seconds = refreshSeconds($("eventrefresh").value);
     $("eventrefresh").value = seconds;

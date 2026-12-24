@@ -663,7 +663,12 @@ the view's parameters: `stationws`, `stationws2` and on, as for the servers).
   ranges and 30 minutes ago are kept: the data held, plus time for a
   teleseism's first arrival to reach it. A newer fetch overtakes an older
   one (an AbortController each); a failed refresh keeps the events shown.
-  The event service's result or error is shown under it in the settings.
+  The event service's result or error is shown under it in the settings, and
+  below that the time since the last fetch that succeeded (`showEventAge`), so
+  it keeps counting through failures; it is outside the live region, which would
+  announce it every second. **Refresh** beside it asks at once with
+  `cache: "no-cache"`, as USGS lets its feeds be cached for a minute, and starts
+  the interval again.
 - **Which events at which station**: by default magnitude 2.5 or more within
   2°, 4 within 20°, 5 within 100°, 6 beyond (`eventShown`); events without a
   magnitude are not marked. Distance is great-circle on a sphere. The

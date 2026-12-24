@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A closer look on the Waveforms view, as on a helicorder: click a trace for two minutes
   around that time, or drag along it for up to an hour.
 - **Spectrogram**, in the closer look, shows a spectrogram below the waveform.
+- The settings show how long ago the earthquakes for **Phase arrivals** were last
+  received, with a **Refresh** button to ask for them again now.
 
 ### Changed
 

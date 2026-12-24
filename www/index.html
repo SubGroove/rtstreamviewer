@@ -177,6 +177,8 @@
   #settings .note:empty { display: none; }
   #settings .note.err { color: var(--err); }
   #eventrefresh { width: 5em; }
+  #eventage { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+  #eventage[hidden] { display: none; }
   /* the events marked at a station: a distance and a magnitude on each row */
   #eventrule { display: grid; grid-template-columns: auto auto; justify-content: space-between; align-items: center; gap: 6px 12px;
     margin: 0; padding: 0; border: 0; min-width: 0; color: var(--muted); }
@@ -705,6 +707,8 @@
         <option value="https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson">USGS, past day (GeoJSON)</option>
       </select></span></label>
   <div id="eventnote" class="note" aria-live="polite"></div>
+  <div id="eventage" hidden><span></span>
+    <button id="eventreload" type="button" title="Ask the event service for the events now" aria-label="Refresh events">Refresh</button></div>
   <label class="field" title="How often the events are asked for again while Phase arrivals is on (at least 60 seconds)">Event refresh
     <span><input id="eventrefresh" type="number" min="60" max="86400" step="10" value="60"> s</span></label>
   <fieldset id="eventrule" title="Which events are marked at each station, by its distance from it: the smallest magnitude within each distance (the smallest of all is also what an fdsnws-event service is asked for)">
@@ -944,7 +948,8 @@
           for the stations' coordinates.</li>
         <li><b>Event service</b> gives the earthquakes: a GeoJSON feed (by default USGS's
           past day) or an fdsnws-event service. A line under it says what it returned or
-          why it failed.</li>
+          why it failed, and below that is how long ago the events were last received.
+          <b>Refresh</b> asks for them again now.</li>
         <li><b>Event refresh</b> is how often the events are asked for again, at least
           every 60 seconds.</li>
         <li><b>Marked at each station</b> sets how large an event must be at each
