@@ -1,6 +1,7 @@
 // Canvas plotting for the real time stream viewer: traces that scroll with
 // the clock, a shared time axis, optional spectrogram strips, a hover readout, and
-// pan and zoom while paused.
+// pan and zoom while paused.  A click on a trace, or a drag along it, selects
+// a stretch of its time.
 //
 // Each trace is a row of fixed height: a narrow canvas for its amplitude
 // labels, redrawn only when its scale or size changes, its name (a DOM
@@ -37,6 +38,11 @@ const MARGIN_R = 36; // CSS px, room for the page's buttons beside each trace
 const AXIS_H = 32;
 const MIN_SPAN_MS = 1000;
 const HOLD_MS = 350; // touch and hold for the readout
+const CLICK_MS = 120e3; // a click selects this much time, centred on it
+const SELECT_MAX_MS = 36e5; // the most a drag selects
+const DOUBLE_MS = 300; // while paused a click waits this long: a double-click goes live
+export const DRAG_PX = 5; // a press moving less than this is a click
+export const SELECT_COLOR = "rgba(31, 111, 235, .16)"; // --heli-select
 const MEAN_HOLD = 0.05; // mean kept while within this fraction of the scale
 const FRESH_MS = 30000; // records ending this recently measure the delay
 const LAG_MAX_MS = 60000; // the most the view trails the clock
@@ -161,6 +167,47 @@ export function tickLabel(ms, step, local = false) {
   return step >= 1000 ? hms : `${hms}.${pad(f, 3)}`;
 }
 
+/// The time selected by a press at tDown let go at tUp: CLICK_MS about
+/// tDown for a click, otherwise the two in order, at most SELECT_MAX_MS
+/// from the earlier.  [t0, t1]
+export function selectionRange(tDown, tUp, dragged) {
+  if (!dragged) return [tDown - CLICK_MS / 2, tDown + CLICK_MS / 2];
+  const t0 = Math.min(tDown, tUp);
+  return [t0, Math.min(Math.max(tDown, tUp), t0 + SELECT_MAX_MS)];
+}
+
+/// Draw a tape's spectrogram over [t0, t1] (ms) in a box (CSS px) with its
+/// frame, and frequency labels to its left
+export function drawSpectrogram(ctx, tape, colors, { x, y, w, h }, t0, t1) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.translate(x, y);
+  ctx.imageSmoothingEnabled = true;
+  tape?.draw(ctx, t0 / 1000, t1 / 1000, w, h);
+  ctx.restore();
+  ctx.strokeStyle = colors.frame;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  const nyq = tape?.sr ? tape.sr / 2 : 0;
+  if (!nyq) return;
+  ctx.font = FONT;
+  ctx.fillStyle = colors.muted;
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  const f = niceTicks(0, nyq, h > 90 ? 4 : 2);
+  for (const v of f.ticks) {
+    const yy = Math.min(y + h - 5, Math.max(y + 5, y + h - (v / nyq) * h));
+    ctx.fillText(formatValue(v, f.step), x - 6, yy);
+  }
+  ctx.save();
+  ctx.translate(x - 54, y + h / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = "center";
+  ctx.fillText("Hz", 0, 0);
+  ctx.restore();
+}
+
 /// Size a canvas's backing store to its CSS box; true when it changed
 function fit(canvas, dpr) {
   const w = canvas.clientWidth;
@@ -178,7 +225,9 @@ function fit(canvas, dpr) {
 /// Traces for a set of streams, scrolling with the clock
 ///
 /// options: {windowMs, keepMs, demean, detrend, shared, smooth, delay,
-///           oneColor, filter (from parseFilter, or null), onLiveChange(live)}
+///           oneColor, filter (from parseFilter, or null), onLiveChange(live),
+///           onSelect(key, t0, t1): a click or drag selected this time,
+///           rangeLabel(t0, t1): the text for a selection being dragged}
 export class Plot {
   constructor(container, options) {
     this.el = container;
@@ -198,6 +247,11 @@ export class Plot {
     this.shownLag = 0; // how far the view trails the clock, ms
     this.lastTick = 0; // clock at the last frame
     this.onLiveChange = options.onLiveChange || (() => {});
+    this.onSelect = options.onSelect || (() => {});
+    this.rangeLabel = options.rangeLabel || ((t0, t1) => `${formatTime(t0)} to ${formatTime(t1)} UTC`);
+    this.selection = null; // {key, range: [t0, t1]} shaded on a trace, or null
+    this.press = null; // {id, key, x, y, t, moved, before} while a press selects
+    this.clickTimer = null; // a click while paused, waiting out a double-click
     this.dpr = window.devicePixelRatio || 1;
     this.colors = { ...COLORS, lines: [COLORS.trace] };
     this.traces = new Map(); // key -> trace
@@ -217,6 +271,7 @@ export class Plot {
     this.strip = new Points(); // a range of columns, for drawRange
     this.pointers = new Map(); // id -> {x, y} while dragging or pinching
     this.holdTimer = null;
+    this.holding = null; // the pointer id of a touch held for the readout
 
     // the time axis: a strip two plot widths wide, fixed in time and moved
     // like the tiles, redrawn about once per half window, with a row of
@@ -249,6 +304,14 @@ export class Plot {
     this.crosshair = document.createElement("div");
     this.crosshair.className = "crosshair";
     this.crosshair.hidden = true;
+    this.band = document.createElement("div"); // the selection, in its trace's plot area
+    Object.assign(this.band.style, {
+      position: "absolute",
+      left: "0",
+      top: "0",
+      bottom: "0",
+      background: `var(--heli-select, ${SELECT_COLOR})`,
+    });
     this.readout = document.createElement("div");
     this.readout.className = "readout";
     this.readout.hidden = true;
@@ -506,6 +569,8 @@ export class Plot {
     this.traces.delete(key);
     this.keys.splice(this.keys.indexOf(key), 1);
     if (this.hover?.key === key) this.clearHover();
+    if (this.press?.key === key) this.cancelSelection();
+    if (this.selection?.key === key) this.setSelection(null, null);
     this.recolor();
     // a shared scale may shrink without it
     if (this.shared) for (const o of this.traces.values()) o.full = true;
@@ -544,6 +609,47 @@ export class Plot {
     t.full = true;
     if (this.hover?.key === key) this.showHover();
     this.request();
+  }
+
+  /// Shade [t0, t1] (an array) on a trace, or nothing (null)
+  setSelection(key, range) {
+    this.selection = key !== null && range ? { key, range } : null;
+    this.request();
+  }
+
+  /// Give up a selection being made, as Esc does; true when there was one
+  cancelSelection() {
+    clearTimeout(this.clickTimer);
+    const p = this.press;
+    if (!p) return false;
+    clearTimeout(this.holdTimer);
+    this.press = null;
+    this.selection = p.before;
+    if (this.hover) this.showHover();
+    this.request();
+    return true;
+  }
+
+  /// Extend the selection being dragged to the pointer
+  dragSelection() {
+    const p = this.press;
+    p.range = selectionRange(p.t, this.timeAt(p.toX, true), true);
+    this.selection = { key: p.key, range: p.range };
+  }
+
+  /// Move the selection's band to where the view shows it
+  placeBand() {
+    const plot = this.selection && this.traces.get(this.selection.key)?.slide.parentElement;
+    if (!plot) {
+      this.band.remove();
+      return;
+    }
+    if (this.band.parentElement !== plot) plot.append(this.band);
+    const pw = this.plotWidth();
+    const start = this.exactEnd() - this.spanMs;
+    const [a, b] = this.selection.range.map((t) => Math.max(0, Math.min(pw, ((t - start) / this.spanMs) * pw)));
+    this.band.style.transform = `translateX(${a}px)`;
+    this.band.style.width = b > a ? `${Math.max(1, b - a)}px` : "0";
   }
 
   /// A tooltip on a trace's name ("" for none)
@@ -772,6 +878,8 @@ export class Plot {
       }
     }
     this.placeAxis(view, sub);
+    if (this.press?.moved) this.dragSelection(); // the traces scroll under the pointer
+    this.placeBand();
     if (moved && this.hover) this.showHover();
     if (this.live) this.request(); // keep following the clock
   }
@@ -1085,36 +1193,9 @@ export class Plot {
     const H = t.spec._h;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    const pw = W - MARGIN_L - MARGIN_R;
     const top = 2;
-    const ph = Math.max(1, H - top - 6);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(MARGIN_L, top, pw, ph);
-    ctx.clip();
-    ctx.translate(MARGIN_L, top);
-    ctx.imageSmoothingEnabled = true;
-    t.tape?.draw(ctx, t0 / 1000, t1 / 1000, pw, ph);
-    ctx.restore();
-    ctx.strokeStyle = this.colors.frame;
-    ctx.strokeRect(MARGIN_L + 0.5, top + 0.5, pw - 1, ph - 1);
-    const nyq = t.tape?.sr ? t.tape.sr / 2 : 0;
-    if (!nyq) return;
-    ctx.font = FONT;
-    ctx.fillStyle = this.colors.muted;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    const f = niceTicks(0, nyq, ph > 90 ? 4 : 2);
-    for (const v of f.ticks) {
-      const yy = Math.min(top + ph - 5, Math.max(top + 5, top + ph - (v / nyq) * ph));
-      ctx.fillText(formatValue(v, f.step), MARGIN_L - 6, yy);
-    }
-    ctx.save();
-    ctx.translate(10, top + ph / 2);
-    ctx.rotate(-Math.PI / 2);
-    ctx.textAlign = "center";
-    ctx.fillText("Hz", 0, 0);
-    ctx.restore();
+    const box = { x: MARGIN_L, y: top, w: W - MARGIN_L - MARGIN_R, h: Math.max(1, H - top - 6) };
+    drawSpectrogram(ctx, t.tape, this.colors, box, t0, t1);
   }
 
   /// The time between axis ticks: a step leaving room for labels
@@ -1196,9 +1277,11 @@ export class Plot {
 
   // ------------------------------------------------------------ hover
 
-  /// The time at container x, or null outside the plot area
-  timeAt(x) {
+  /// The time at container x, or null outside the plot area; when `clamp`,
+  /// the nearest time in it instead
+  timeAt(x, clamp = false) {
     const pw = this.plotWidth();
+    if (clamp) x = Math.max(MARGIN_L, Math.min(MARGIN_L + pw, x));
     if (x < MARGIN_L || x > MARGIN_L + pw) return null;
     const end = this.viewEnd();
     return end - this.spanMs + ((x - MARGIN_L) / pw) * this.spanMs;
@@ -1222,10 +1305,12 @@ export class Plot {
   }
 
   /// The crosshair and readout at the pointer; with the readout off, only
-  /// the text of the markers there, in the same box
+  /// the text of the markers there, in the same box.  While a selection is
+  /// dragged, its range instead.
   showHover() {
     const h = this.hover;
-    const t = h && this.timeAt(h.x);
+    const dragged = this.press?.moved ? this.press.range : null;
+    const t = h && this.timeAt(h.x, !!dragged);
     if (t === null || !h) {
       this.crosshair.hidden = true;
       this.readout.hidden = true;
@@ -1233,8 +1318,8 @@ export class Plot {
     }
     this.crosshair.hidden = !this.readoutOn;
     this.crosshair.style.transform = `translateX(${Math.round(h.x)}px)`;
-    const lines = this.readoutOn ? [`${formatLocalTime(t)} ${localLabel(t)}`, `${formatTime(t)} UTC`] : [];
-    const tr = h.key && this.traces.get(h.key);
+    const lines = dragged ? [this.rangeLabel(...dragged)] : this.readoutOn ? [`${formatLocalTime(t)} ${localLabel(t)}`, `${formatTime(t)} UTC`] : [];
+    const tr = !dragged && h.key && this.traces.get(h.key);
     if (tr && this.readoutOn) {
       const s = tr.data.valueAt(t);
       if (s) {
@@ -1282,12 +1367,13 @@ export class Plot {
       pointermove: (e) => this.onMove(e),
       pointerdown: (e) => this.onDown(e),
       pointerup: (e) => this.onUp(e),
-      pointercancel: (e) => this.onUp(e),
+      pointercancel: (e) => this.onUp(e, true),
       pointerleave: (e) => {
-        if (e.pointerType === "mouse" && !this.pointers.size) this.clearHover();
+        if (e.pointerType === "mouse" && !this.pointers.size && !this.press) this.clearHover();
       },
       wheel: (e) => this.onWheel(e),
       dblclick: (e) => {
+        clearTimeout(this.clickTimer);
         if (!this.live && this.timeAt(e.clientX - el.getBoundingClientRect().left) !== null) this.setLive(true);
       },
     };
@@ -1296,57 +1382,124 @@ export class Plot {
     }
   }
 
+  /// A press selects time on its trace.  While paused, a press with Shift
+  /// pans, and a second finger turns the first one's selection into a pinch.
   onDown(e) {
     if (e.target.closest("button")) return;
+    clearTimeout(this.clickTimer);
     const x = e.clientX - this.el.getBoundingClientRect().left;
-    if (this.timeAt(x) === null) return;
-    if (!this.live && (e.pointerType !== "mouse" || e.button === 0)) {
-      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      try {
-        this.el.setPointerCapture(e.pointerId);
-      } catch (_) {
-        // a pointer the browser no longer tracks: drag without capture
+    const t = this.timeAt(x);
+    if (t === null || this.holding !== null) return;
+    const touch = e.pointerType === "touch";
+    if (!touch && e.button !== 0) return;
+    const p = this.press;
+    if (!this.live && touch && (p || this.pointers.size)) {
+      if (p) {
+        this.cancelSelection();
+        this.clearHover();
+        this.pointers.set(p.id, { x: p.x + p.toX - p.fromX, y: p.y });
       }
-      if (e.pointerType === "mouse") this.el.classList.add("dragging");
-      e.preventDefault();
+      this.startPan(e);
       return;
     }
-    if (e.pointerType === "touch" && this.live) {
-      // touch and hold shows the readout until the finger lifts
-      clearTimeout(this.holdTimer);
-      this.holdTimer = setTimeout(() => {
-        this.holding = e.pointerId;
-        this.setHover(e.clientX, e.clientY);
-      }, HOLD_MS);
-      this.holdStart = { x: e.clientX, y: e.clientY };
+    if (p || this.pointers.size) return;
+    if (!this.live && e.shiftKey) {
+      this.startPan(e);
+      if (e.pointerType === "mouse") this.el.classList.add("dragging");
+      return;
     }
+    const row = e.target.closest(".trace");
+    if (!row || !this.el.contains(row)) return;
+    this.capture(e);
+    e.preventDefault();
+    this.press = {
+      id: e.pointerId,
+      key: row.dataset.key,
+      x: e.clientX,
+      y: e.clientY,
+      t,
+      fromX: x, // in the container
+      toX: x,
+      moved: false,
+      range: null,
+      before: this.selection,
+    };
+    if (!touch) return;
+    // touch and hold shows the readout until the finger lifts
+    clearTimeout(this.holdTimer);
+    this.holdTimer = setTimeout(() => {
+      this.cancelSelection();
+      this.holding = e.pointerId;
+      this.setHover(e.clientX, e.clientY);
+    }, HOLD_MS);
+  }
+
+  capture(e) {
+    try {
+      this.el.setPointerCapture(e.pointerId);
+    } catch (_) {
+      // a pointer the browser no longer tracks: go on without capture
+    }
+  }
+
+  startPan(e) {
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.capture(e);
+    e.preventDefault();
   }
 
   onMove(e) {
-    const p = this.pointers.get(e.pointerId);
-    if (p) {
-      this.dragTo(e, p);
+    const pan = this.pointers.get(e.pointerId);
+    if (pan) {
+      this.dragTo(e, pan);
       return;
     }
-    if (e.pointerType === "mouse") {
-      this.setHover(e.clientX, e.clientY);
-    } else if (this.holding === e.pointerId) {
-      this.setHover(e.clientX, e.clientY);
-    } else if (this.holdStart && Math.hypot(e.clientX - this.holdStart.x, e.clientY - this.holdStart.y) > 8) {
-      clearTimeout(this.holdTimer); // a scroll, not a hold
+    const p = this.press;
+    if (p?.id === e.pointerId) {
+      p.toX = e.clientX - this.el.getBoundingClientRect().left;
+      if (!p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) >= DRAG_PX) {
+        clearTimeout(this.holdTimer); // a drag, not a hold
+        p.moved = true;
+      }
+      if (p.moved) {
+        this.dragSelection();
+        this.request();
+      }
+      if (p.moved || e.pointerType === "mouse") this.setHover(e.clientX, e.clientY);
+      return;
     }
+    if (e.pointerType === "mouse" || this.holding === e.pointerId) this.setHover(e.clientX, e.clientY);
   }
 
-  onUp(e) {
-    clearTimeout(this.holdTimer);
-    this.holdStart = null;
+  onUp(e, cancelled = false) {
     if (this.holding === e.pointerId) {
       this.holding = null;
       this.clearHover();
     }
+    const p = this.press;
+    if (p?.id === e.pointerId) {
+      if (cancelled) this.cancelSelection();
+      else this.endPress(p);
+      if (e.pointerType === "mouse") this.showHover();
+      else this.clearHover();
+    }
     if (this.pointers.delete(e.pointerId)) {
       this.pinch = null;
       if (!this.pointers.size) this.el.classList.remove("dragging");
+    }
+  }
+
+  /// A press let go: select what it dragged over, or the time about a click
+  endPress(p) {
+    clearTimeout(this.holdTimer);
+    if (p.moved) this.dragSelection();
+    this.press = null;
+    const [t0, t1] = p.moved ? p.range : selectionRange(p.t, p.t, false);
+    if (p.moved || this.live) this.onSelect(p.key, t0, t1);
+    else {
+      this.clickTimer = setTimeout(() => {
+        if (this.traces.has(p.key)) this.onSelect(p.key, t0, t1);
+      }, DOUBLE_MS);
     }
   }
 
@@ -1406,6 +1559,7 @@ export class Plot {
     this.resizer.disconnect();
     this.seen.disconnect();
     clearTimeout(this.holdTimer);
+    clearTimeout(this.clickTimer);
     for (const [ev, fn] of Object.entries(this.handlers)) this.el.removeEventListener(ev, fn);
   }
 }

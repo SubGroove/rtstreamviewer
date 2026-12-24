@@ -449,10 +449,20 @@ scaled copy. The colour range follows the 5th to 99.5th percentile of the
 ring, repainting only when it moves more than 3 dB. Colours are viridis,
 interpolated from its published anchor colours.
 
+A closer look's spectrogram (`Snippet.setSpectrogram`) is a tape as long as the
+time selected, fed the popup's samples as recorded and made again when they
+change (history can come in under live records). It is drawn below the samples
+in the same canvas, over the same time axis, by the function that draws the
+strips (`drawSpectrogram` in `plot.js`). Its columns may be an eighth of the
+FFT apart rather than half: the FFT is at least 64 samples, so 2 minutes of a
+1 Hz stream would otherwise give two or three columns. The first and last half
+FFT of the range stay blank (32 s at 1 Hz), and a range with less than an FFT
+of samples says so.
+
 ## Filtering
 
 A **Filter** in the traces' bar, another in the helicorders' (`filter` and
-`helifilter`), and one in a helicorder's popup choose from a few presets
+`helifilter`), and one in the closer look's popup choose from a few presets
 (`FILTERS` in `lib/filter.js`); a link or `defaults.toml` may name any
 `hpF`, `lpF` or `bpF1-F2`, added to the lists as an option of its own.
 
@@ -504,7 +514,7 @@ A **Filter** in the traces' bar, another in the helicorders' (`filter` and
   the same way).
 - **The popup** keeps its samples as recorded; `SnippetData.view` filters each
   stretch without a gap, cached until the samples or the filter change. It
-  opens with the helicorders' filter; its own select changes only what it
+  opens with the filter of the view it was opened from; its own select changes only what it
   shows, while it is open.
 
 ## Helicorders
@@ -569,8 +579,9 @@ length (`lineLayout`), the newest at the bottom.
   release, at most an hour (`selectionRange`); the canvas takes
   `touch-action: none` so a touch drag selects rather than scrolls. The
   selection is shaded on the lines in `--heli-select` and opened in a
-  non-modal `<dialog>` in the helicorder's pane, placed over the half of the
-  helicorder that does not hold it. Its samples are a `SnippetData`, split
+  non-modal `<dialog>` (one, shared with the traces), placed over the half of the
+  helicorder that does not hold it. The traces open the same popup (see
+  "Selecting on the traces" below). Its samples are a `SnippetData`, split
   in time as `HeliData` is: from the traces' earliest sample on (or where the
   live data was asked from) the traces' samples and live records, before it a
   time window asked of the stream's server as for a helicorder's history,
@@ -581,10 +592,24 @@ length (`lineLayout`), the newest at the bottom.
   breaking the line), scaled to fit, with a local and UTC time axis
   (`timeStep`, shared with `Plot`) and a crosshair on the nearest sample.
   ◀ and ▶ select the same length before or after (▶ is disabled once it
-  reaches now). A new selection, Esc, a press outside the popup and the
-  helicorder, another tab, closing the tab and stopping all close it and
-  stop its request.
-- **Phase arrivals.** The helicorder shown and its popup take the same marks
+  reaches now). Esc, a press outside the popup and the helicorder or traces,
+  another tab, closing the tab, taking its stream away and stopping all close
+  it and stop its request; a new selection replaces what it shows. History
+  asked for again under live data (a longer Time range, streams added) does
+  not reach a popup opened meanwhile, as `append` skips what is older than its
+  latest sample: the popup is filled again from the traces once it is in.
+- **Selecting on the traces** (`Plot.press`). A click or drag selects as on a
+  helicorder (`selectionRange`), on one trace, live or paused. The time pressed
+  is fixed when the pointer goes down, and the other end follows the pointer
+  as the traces scroll under it. The selection is a DOM band moved each frame,
+  so the tiles are not drawn again. A plain drag used to pan the paused traces;
+  selecting the same way everywhere was preferred, so panning takes Shift, or
+  two fingers (a second finger gives up the selection the first began). A
+  click while paused waits 300 ms, as a double-click there returns to live. A
+  touch held for the readout selects nothing, and while live
+  `touch-action: pan-y` leaves vertical swipes to the page (`pointercancel`
+  gives up the selection).
+- **Phase arrivals.** The helicorder shown and the popup take the same marks
   as the stream's trace (`phaseMarks`, one list per stream from the events and
   station coordinates held), set again whenever those change. The helicorder
   draws each as a tick across its line's band, labeled P or S only when the

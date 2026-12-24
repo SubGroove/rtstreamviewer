@@ -221,9 +221,19 @@ make a site palette the default without listing it first, set `colors` in
   streams (at the panel's foot) turns amber above 500. Servers that accept pipelined commands (ringserver-nt)
   connect many streams quickly; with others each station's commands take a round trip.
 - **Pause scrolling**, in the same bar, holds the view for a closer look; data keeps
-  arriving meanwhile. While paused, drag to pan, and zoom with the mouse wheel or a
-  pinch, from about a second to the 1.5 windows of data held. **Resume**, or a
+  arriving meanwhile. While paused, hold Shift and drag to pan (on a touch screen, drag
+  with two fingers), and zoom with the mouse wheel or a pinch, from about a second to the 1.5 windows of data held. **Resume**, or a
   double-click on the traces, returns to live.
+- **A closer look.** Click a trace to see two minutes around that time at full
+  resolution, or drag along it to choose the stretch of time (up to an hour), whether
+  scrolling or paused. The selection is shaded on the trace and opens in a panel over the
+  view, with the time and value under the pointer (on a touch screen, under a tap).
+  **◀** and **▶** step by the length shown. What the traces hold is shown at once; the rest
+  is asked of the server ("Loading…"). The panel opens with the view's filter; its own
+  **Filter** changes what it shows at once, while it stays open, without changing the
+  view. **Spectrogram** adds a spectrogram below the waveform, on the same time axis, and
+  stays on for the next closer look until the page is reloaded. Esc, **✕** or a press
+  elsewhere closes it. [Helicorders](#helicorders) open the same panel.
 - The arrow on the panel's edge (or the `[` key) slides the Data sources panel out of the
   way and back; while it is hidden, the arrow sits at the window's edge with the count
   of streams selected. On a narrow screen such as a phone the panel is a drawer over
@@ -283,7 +293,8 @@ or a press outside it closes it. These change at once, without reconnecting.
 spectrogram button to the right of a trace (a small heat map) turns its own strip on or
 off. A strip shows 0 Hz to the Nyquist frequency. Its colour range is set from the trace's own levels and
 follows them. Gaps in the data are blank. Switching a strip on fills it from the
-history already loaded, without reconnecting.
+history already loaded, without reconnecting. The **Spectrogram** button in a closer look
+shows one of the time selected. All are of the data as recorded, whatever the filter.
 
 ### Helicorders
 
@@ -310,13 +321,8 @@ typical line fills its spacing; a large event is clipped two lines either side.
   envelope rather than the samples, a few MB per stream for a day.
 - **A closer look.** Click a line to see two minutes around that time at full
   resolution, or drag along the lines to choose the stretch of time (up to an hour).
-  The selection is shaded on the lines and opens in a panel over the helicorder, with
-  the time and value under the pointer (on a touch screen, under a tap). It opens with
-  the helicorder's filter; its own **Filter** changes what it shows at once, while it
-  stays open, without changing the helicorder. **◀** and
-  **▶** step by the length shown. What the traces hold is shown at
-  once; the rest is asked of the server ("Loading…"). Esc, **✕** or a press elsewhere
-  closes it.
+  The selection is shaded on the lines and opens in the same panel as on the traces
+  ([above](#use)), with the helicorder's filter.
 - The **Waveforms** tab stays at the left while the helicorder tabs scroll sideways,
   and the arrow keys move between the tabs. The helicorders open are kept with the view.
 
@@ -335,7 +341,7 @@ at the pointer, or in the readout when **Readout** is on. On a touch screen, tou
 hold.
 
 The same marks appear on helicorders, as a short tick across the line at each
-arrival (labeled when the lines are far enough apart), and in a helicorder's closer
+arrival (labeled when the lines are far enough apart), and in the closer
 look, as on the traces. Hovering over a mark there names the event in the same kind of
 pop-up (on a touch screen, a tap in the closer look).
 

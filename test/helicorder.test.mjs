@@ -1,7 +1,8 @@
 // The helicorder's envelope and line layout
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HeliData, SnippetData, heliColumnMs, lineLayout, selectionRange } from "../www/lib/helicorder.js";
+import { HeliData, SnippetData, heliColumnMs, lineLayout } from "../www/lib/helicorder.js";
+import { selectionRange } from "../www/lib/plot.js";
 
 const HOUR = 3600e3;
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);

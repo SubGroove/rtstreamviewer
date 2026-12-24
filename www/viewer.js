@@ -1626,8 +1626,10 @@ class Viewer {
     this.historyIds = new Map(); // history request id -> stream key
     this.nextHistory = 1;
     this.heli = null; // the Helicorder drawing the shown tab
-    this.snippet = null; // the Snippet in its pane's popup
-    this.zoom = null; // the time selected on it: {key, t0, t1, data, history, error}
+    this.zoomDialog = null; // the popup for a closer look
+    this.snippet = null; // the Snippet in it
+    this.zoomSpectro = false; // its spectrogram, kept from one popup to the next
+    this.zoom = null; // the time selected on a trace or the helicorder: {key, t0, t1, data, history, error}
     this.head = $("viewhead"); // the traces' bar and history progress
     this.running = false;
     this.userPaused = false;
@@ -1729,7 +1731,7 @@ class Viewer {
     container.id = "traces";
     container.setAttribute("role", "tabpanel");
     container.className = `h-${state.height}`;
-    $("display").replaceChildren(container, this.heliPane());
+    $("display").replaceChildren(container, this.heliPane(), this.zoomPane());
     this.plot = new Plot(container, {
       windowMs: this.windowMs,
       demean: state.demean,
@@ -1741,6 +1743,8 @@ class Viewer {
       oneColor: state.oneColor,
       filter: parseFilter(state.waveFilter),
       onLiveChange: (live) => this.liveChanged(live),
+      onSelect: (key, t0, t1) => this.openZoom(key, t0, t1),
+      rangeLabel: (t0, t1) => `${rangeText(t0, t1)} · ${spanText(t1 - t0)}`,
     });
     this.traces.clear();
     this.syncAnimation();
@@ -1823,6 +1827,7 @@ class Viewer {
   /// Take streams away: their traces, spectrograms and helicorders
   removeKeys(keys) {
     for (const key of keys) {
+      if (this.zoom?.key === key) this.closeZoom();
       if (this.helis.has(key)) this.closeHeli(key);
       this.plot?.removeTrace(key);
       this.traces.delete(key);
@@ -1940,6 +1945,7 @@ class Viewer {
     this.heli = null;
     this.snippet?.destroy();
     this.snippet = null;
+    this.zoomDialog = null;
     this.helis.clear();
     this.historyIds.clear();
     this.keys = [];
@@ -2054,6 +2060,10 @@ class Viewer {
     if (this.refetching) {
       this.refetching = false;
       this.rebuildTapes();
+      // a popup opened meanwhile took no history coming in under live data:
+      // it is filled again from what the traces now hold
+      const z = this.zoom;
+      if (z) this.openZoom(z.key, z.t0, z.t1, false);
     }
     this.showState();
     this.layout();
@@ -2535,7 +2545,15 @@ class Viewer {
       },
       onSelect: (t0, t1) => this.openZoom(state.tab, t0, t1),
     });
-    const dialog = pane.querySelector("dialog.zoom");
+    return pane;
+  }
+
+  // ------------------------------------------------------------ a closer look
+
+  /// The popup for a closer look, shared by the traces and the helicorders
+  zoomPane() {
+    const dialog = $("zoom-template").content.firstElementChild.cloneNode(true);
+    this.zoomDialog = dialog;
     const readout = dialog.querySelector(".readout");
     const zoomTip = dialog.querySelector(".marktip");
     this.snippet = new Snippet(dialog.querySelector(".zoombox"), {
@@ -2557,12 +2575,23 @@ class Viewer {
     const zoomFilter = dialog.querySelector(".filter");
     fillFilters(zoomFilter, state.heliFilter);
     zoomFilter.onchange = () => this.snippet.setFilter(parseFilter(zoomFilter.value));
-    return pane;
+    const spec = dialog.querySelector(".spec");
+    spec.insertAdjacentHTML("afterbegin", SPECTRO_ICON);
+    const showSpectro = () => {
+      spec.setAttribute("aria-pressed", String(this.zoomSpectro));
+      dialog.querySelector(".zoombox").classList.toggle("spectro", this.zoomSpectro);
+      this.snippet.setSpectrogram(this.zoomSpectro);
+    };
+    showSpectro();
+    spec.onclick = () => {
+      this.zoomSpectro = !this.zoomSpectro;
+      showSpectro();
+      if (this.zoom) this.placeZoom(); // its height changed
+    };
+    return dialog;
   }
 
-  // ------------------------------------------------------------ a closer look
-
-  /// Show a stream's samples over [t0, t1], selected on its helicorder, in
+  /// Show a stream's samples over [t0, t1], selected on its trace or helicorder, in
   /// a popup: what the traces hold of it, and from the server the time
   /// before that (a time window as for the helicorder's history, its
   /// records routed here), then live records as they come.  `place`: put
@@ -2588,31 +2617,49 @@ class Viewer {
         feed.history(n, label, [baseId(id)], t0, split);
       }
     }
-    this.heli?.setSelection([t0, t1]);
+    if (state.tab) this.heli?.setSelection([t0, t1]);
+    else this.plot?.setSelection(key, [t0, t1]);
     this.snippet?.setData(data);
     this.snippet?.setMarkers(this.phaseMarks(key));
-    const dialog = $("heli")?.querySelector("dialog.zoom");
+    const dialog = this.zoomDialog;
     if (dialog && !dialog.open) {
-      // the helicorder's filter, each time it opens; changed here, it holds
+      // the filter of the view shown, each time it opens; changed here, it holds
       // while the popup stays open
-      fillFilters(dialog.querySelector(".filter"), state.heliFilter);
-      this.snippet?.setFilter(parseFilter(state.heliFilter));
+      const filter = state.tab ? state.heliFilter : state.waveFilter;
+      fillFilters(dialog.querySelector(".filter"), filter);
+      this.snippet?.setFilter(parseFilter(filter));
       dialog.show();
     }
     this.renderZoom();
-    if (dialog && place) this.placeZoom(dialog, t0, t1);
+    if (dialog && place) this.placeZoom();
   }
 
-  /// Over the helicorder's top half when the selection is in its bottom
-  /// half, and the other way round
-  placeZoom(dialog, t0, t1) {
-    const box = $("heli").querySelector(".helibox").getBoundingClientRect();
-    const ys = [this.heli.clientYOf(t0), this.heli.clientYOf(t1)].filter((y) => y !== null);
+  /// Over the view's top half when the selection is in its bottom half, and
+  /// the other way round
+  placeZoom() {
+    const dialog = this.zoomDialog;
+    const { key, t0, t1 } = this.zoom;
+    let box;
+    let ys;
+    if (state.tab) {
+      box = $("heli").querySelector(".helibox").getBoundingClientRect();
+      ys = [this.heli.clientYOf(t0), this.heli.clientYOf(t1)].filter((y) => y !== null);
+    } else {
+      // the traces on screen: they may scroll
+      const main = document.querySelector("main").getBoundingClientRect();
+      const all = $("traces").getBoundingClientRect();
+      const top = Math.max(main.top, all.top);
+      box = { top, bottom: main.bottom, height: main.bottom - top, left: all.left, width: all.width };
+      const row = this.plot?.traces.get(key)?.row.getBoundingClientRect();
+      ys = row ? [row.top, row.bottom] : [];
+    }
     const mid = ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : box.top;
     const h = dialog.offsetHeight;
     const top = mid > box.top + box.height / 2 ? box.top + 8 : box.bottom - h - 8;
     dialog.style.top = `${Math.round(Math.max(8, Math.min(window.innerHeight - h - 8, top)))}px`;
-    dialog.style.left = `${Math.round(box.left + box.width / 2)}px`;
+    const half = dialog.offsetWidth / 2; // left is its middle
+    const left = Math.max(half + 8, Math.min(window.innerWidth - half - 8, box.left + box.width / 2));
+    dialog.style.left = `${Math.round(left)}px`;
   }
 
   /// The selection's records from the server
@@ -2638,14 +2685,15 @@ class Viewer {
     this.endZoomHistory();
     this.zoom = null;
     this.heli?.setSelection(null);
+    this.plot?.setSelection(null, null);
     this.snippet?.setData(null);
-    $("heli")?.querySelector("dialog.zoom")?.close();
+    this.zoomDialog?.close();
   }
 
   /// The popup's range, title and status, and its samples drawn again
   renderZoom() {
     const z = this.zoom;
-    const dialog = $("heli")?.querySelector("dialog.zoom");
+    const dialog = this.zoomDialog;
     if (!z || !dialog) return;
     dialog.querySelector(".range").textContent = `${rangeText(z.t0, z.t1)} · ${spanText(z.t1 - z.t0)}`;
     dialog.querySelector(".title").textContent = traceTitle(z.key);
@@ -3353,7 +3401,7 @@ function init() {
   document.addEventListener("keydown", (ev) => {
     if ($("help").open) return; // the help is modal; it closes itself on Esc
     if (ev.key === "Escape") {
-      if (viewer.heli?.cancelDrag()) return;
+      if (viewer.heli?.cancelDrag() || viewer.plot?.cancelSelection()) return;
       if (viewer.zoom) {
         viewer.closeZoom();
       } else if (!$("cardmenu").hidden) {
@@ -3393,12 +3441,10 @@ function init() {
   // anywhere outside it; the same for a card's menu
   $("settingstoggle").onclick = () => setSettings(!$("settings").classList.contains("on"));
   document.addEventListener("pointerdown", (ev) => {
-    // the popup of a helicorder's selection closes too, unless the press
-    // is on the helicorder, which may select again
-    const pane = $("heli");
-    if (viewer.zoom && !pane?.querySelector("dialog.zoom").contains(ev.target) && !pane?.querySelector(".helibox").contains(ev.target)) {
-      viewer.closeZoom();
-    }
+    // the closer look closes too, unless the press is on the helicorder or
+    // a trace, which may select again
+    const on = (selector) => ev.target.closest?.(selector);
+    if (viewer.zoom && !on("dialog.zoom, .helibox") && (!on("#traces .trace") || on("button"))) viewer.closeZoom();
     if (!$("settings").contains(ev.target) && !$("settingstoggle").contains(ev.target)) setSettings(false);
     if (!$("cardmenu").hidden && !$("cardmenu").contains(ev.target) && !ev.target.closest?.(".more")) closeMenu();
   });

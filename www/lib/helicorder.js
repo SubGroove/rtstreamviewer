@@ -8,7 +8,8 @@
 // absolute time, as TraceData's level 0) for the span, not the samples, so
 // a day of 100 Hz data costs a few MB.  Helicorder draws one HeliData on a
 // canvas.  A click on it, or a drag along its lines, selects a stretch of
-// time; SnippetData holds that stretch's samples and Snippet draws them.
+// time, as on the traces (plot.js); SnippetData holds that stretch's samples
+// and Snippet draws them, with their spectrogram when asked.
 //
 // This file is part of rtstreamviewer.
 //
@@ -28,7 +29,21 @@
 
 import { Level, columnMs } from "./trace.js";
 import { FilterRun, settleMs } from "./filter.js";
-import { colorList, dayOf, formatValue, localLabel, niceTicks, tickLabel, timeStep, zoneName } from "./plot.js";
+import {
+  DRAG_PX,
+  SELECT_COLOR,
+  colorList,
+  dayOf,
+  drawSpectrogram,
+  formatValue,
+  localLabel,
+  niceTicks,
+  selectionRange,
+  tickLabel,
+  timeStep,
+  zoneName,
+} from "./plot.js";
+import { SpectrogramTape } from "./spectrogram.js";
 
 const HEAD_SETTLES = 2; // a live run's start kept as recorded: settleMs this many times over
 
@@ -40,9 +55,6 @@ const FILL = 0.35; // the typical line's half range, as a fraction of the line s
 const CLIP = 2; // traces are clipped at this many line spacings from their line
 const REDRAW_MS = 500; // the most often a live helicorder is drawn again
 const FONT = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
-const CLICK_MS = 120e3; // a click selects this much time, centred on it
-const SELECT_MAX_MS = 36e5; // the most a drag selects
-const DRAG_PX = 5; // a press moving less than this is a click
 const MARKER_HIT = 4; // CSS px either side of a phase mark for the hover text
 const MARK_LABEL_PITCH = 12; // CSS px: lines closer than this have no P and S labels
 
@@ -59,7 +71,6 @@ const COLORS = {
   "phase-p": "#c62828",
   "phase-s": "#1a7f37",
 };
-const SELECT_COLOR = "rgba(31, 111, 235, .16)"; // --heli-select
 
 // steps for the minute ticks along the top, ms
 const TICKS = [6e4, 12e4, 3e5, 6e5, 9e5, 18e5, 36e5, 72e5];
@@ -92,15 +103,6 @@ export function lineLayout(spanMs, lineMs, now) {
   const count = Math.max(1, Math.round(spanMs / lineMs));
   const end = (Math.floor(now / lineMs) + 1) * lineMs;
   return { first: end - count * lineMs, count };
-}
-
-/// The time selected by a press at tDown let go at tUp: CLICK_MS about
-/// tDown for a click, otherwise the two in order, at most SELECT_MAX_MS
-/// from the earlier.  [t0, t1]
-export function selectionRange(tDown, tUp, dragged) {
-  if (!dragged) return [tDown - CLICK_MS / 2, tDown + CLICK_MS / 2];
-  const t0 = Math.min(tDown, tUp);
-  return [t0, Math.min(Math.max(tDown, tUp), t0 + SELECT_MAX_MS)];
 }
 
 /// The envelope of one stream over a span: a ring of columns.  With a
@@ -746,7 +748,7 @@ export class Helicorder {
 }
 
 /// The samples of one stream over [t0, t1], for a closer look at a
-/// helicorder's selection.  As HeliData, time splits at splitMs: append
+/// selection on a helicorder or a trace.  As HeliData, time splits at splitMs: append
 /// (live records and the traces' samples) takes samples from it on, and
 /// appendHistory (asked of the server) samples before it, so the two never
 /// hold a sample twice.  Samples are kept from a sample before t0 to one
@@ -837,9 +839,12 @@ const SNIP_L = 64; // CSS px, amplitude labels
 const SNIP_R = 12;
 const SNIP_T = 8;
 const SNIP_B = 32; // the time axis: local over UTC
+const SNIP_STEP = 1 / 8; // of the FFT between columns: more than a strip's, as a slow stream has few in a short range
+const SNIP_GAP = 8; // between the samples and their spectrogram
 
 /// Draws a SnippetData: its samples over its range, scaled to fit, with an
-/// amplitude axis, a time axis and, under the pointer, a crosshair
+/// amplitude axis, their spectrogram below when asked, a time axis and, under
+/// the pointer, a crosshair
 ///
 /// options: {onHover({t, value, marks, x, y}|null)}: the time and sample under
 /// the pointer, the phase marks near it, and its place on the canvas, CSS px
@@ -851,6 +856,8 @@ export class Snippet {
     this.hoverT = null;
     this.hoverY = null;
     this.filter = null; // from parseFilter
+    this.spectro = false; // the spectrogram shown
+    this.tape = null; // {data, version, tape}: the latest spectrogram
     this.marks = []; // phase marks, by time: [{ms, phase, text}]
     this.markVersion = 0;
     this.canvas = document.createElement("canvas");
@@ -875,6 +882,7 @@ export class Snippet {
   /// Show `data` (a SnippetData, or null)
   setData(data) {
     this.data = data;
+    this.tape = null;
     if (this.hoverT !== null) {
       this.hoverT = null;
       this.onHover(null);
@@ -901,6 +909,25 @@ export class Snippet {
       this.onHover(null);
     }
     this.request(true);
+  }
+
+  /// Show a spectrogram below the samples, or not
+  setSpectrogram(on) {
+    this.spectro = on;
+    if (!on) this.tape = null;
+    this.request(true);
+  }
+
+  /// The spectrogram of the samples as recorded, whatever the filter; made
+  /// again when they change (history can come in under live records)
+  spectrogram() {
+    const d = this.data;
+    if (this.tape?.data !== d || this.tape.version !== d.version) {
+      const tape = new SpectrogramTape(d.t1 - d.t0, SNIP_STEP);
+      for (const c of d.chunks) tape.feed(c);
+      this.tape = { data: d, version: d.version, tape };
+    }
+    return this.tape.tape;
   }
 
   readColors() {
@@ -930,11 +957,17 @@ export class Snippet {
     }
   }
 
-  /// Geometry of the plot in CSS px
+  /// Geometry in CSS px: the samples' plot {x, y, w, h}, the spectrogram's
+  /// top and height {specY, specH} (0 high without one) and the foot of both
   layout() {
     const W = this.canvas.clientWidth;
     const H = this.canvas.clientHeight;
-    return { x: SNIP_L, y: SNIP_T, w: Math.max(1, W - SNIP_L - SNIP_R), h: Math.max(1, H - SNIP_T - SNIP_B), W, H };
+    const all = Math.max(1, H - SNIP_T - SNIP_B);
+    const h = this.spectro ? Math.max(1, Math.floor((all - SNIP_GAP) / 2)) : all;
+    const specY = SNIP_T + h + SNIP_GAP;
+    const foot = SNIP_T + all;
+    const specH = this.spectro ? Math.max(1, foot - specY) : 0;
+    return { x: SNIP_L, y: SNIP_T, w: Math.max(1, W - SNIP_L - SNIP_R), h, specY, specH, foot, W, H };
   }
 
   /// The pointer at event e (null: gone): a crosshair and the sample under it
@@ -973,7 +1006,7 @@ export class Snippet {
     const g = this.layout();
     const bw = Math.round(g.W * dpr);
     const bh = Math.round(g.H * dpr);
-    const key = `${bw} ${bh} ${d.t0} ${d.t1} ${d.version} ${this.hoverT} ${this.markVersion} ${this.filter?.id}`;
+    const key = `${bw} ${bh} ${d.t0} ${d.t1} ${d.version} ${this.hoverT} ${this.markVersion} ${this.filter?.id} ${this.spectro}`;
     if (key === this.drawn) return;
     this.drawn = key;
     if (c.width !== bw || c.height !== bh) {
@@ -1030,8 +1063,8 @@ export class Snippet {
     // time grid, and the axis: local over UTC, a date at a new day
     const tStep = timeStep(t1 - t0, g.w);
     const rows = [
-      { local: true, y: g.y + g.h + 6, day: dayOf(t0, true) },
-      { local: false, y: g.y + g.h + 18, day: dayOf(t0, false) },
+      { local: true, y: g.foot + 6, day: dayOf(t0, true) },
+      { local: false, y: g.foot + 18, day: dayOf(t0, false) },
     ];
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
@@ -1054,14 +1087,15 @@ export class Snippet {
     ctx.fillText("UTC", g.x - 6, rows[1].y);
     ctx.strokeStyle = this.colors.frame;
     ctx.strokeRect(g.x + 0.5, g.y + 0.5, g.w - 1, g.h - 1);
-    // phase marks: a line across the plot, labeled at its foot
+    if (g.specH) this.drawSpectrogram(ctx, g);
+    // phase marks: a line across the plots, labeled at the samples' foot
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
     for (const m of this.marks) {
       if (m.ms < t0 || m.ms > t1) continue;
       const xx = Math.round(x(m.ms));
       ctx.fillStyle = markColor(this.colors, m);
-      ctx.fillRect(xx, g.y, 1, g.h);
+      ctx.fillRect(xx, g.y, 1, g.foot - g.y);
       ctx.fillText(m.phase, xx + 3, g.y + g.h - 2);
     }
     // the samples: one vertical min-max stroke per device pixel, joined,
@@ -1131,7 +1165,7 @@ export class Snippet {
       ctx.strokeStyle = "rgba(207, 34, 46, .55)";
       ctx.beginPath();
       ctx.moveTo(xx, g.y);
-      ctx.lineTo(xx, g.y + g.h);
+      ctx.lineTo(xx, g.foot);
       ctx.stroke();
       const s = d.valueAt(this.hoverT, this.filter);
       if (s && Math.abs(x(s.t) - x(this.hoverT)) <= 4) {
@@ -1141,6 +1175,19 @@ export class Snippet {
         ctx.fill();
       }
     }
+  }
+
+  drawSpectrogram(ctx, g) {
+    const d = this.data;
+    const tape = this.spectrogram();
+    const box = { x: g.x, y: g.specY, w: g.w, h: g.specH };
+    drawSpectrogram(ctx, tape, this.colors, box, d.t0, d.t1);
+    if (tape.lo !== undefined && tape.lo !== null) return;
+    if (d.empty) return; // the page says so
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = this.colors.muted;
+    ctx.fillText("Too few samples for a spectrogram", g.x + g.w / 2, g.specY + g.specH / 2);
   }
 
   destroy() {

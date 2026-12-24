@@ -87,9 +87,11 @@ export function fft(re, im) {
 /// holds a little more than the window; their colours are kept in an
 /// offscreen canvas, so drawing is a copy and never an FFT.
 export class SpectrogramTape {
-  /// windowMs: the window shown
-  constructor(windowMs) {
+  /// windowMs: the window shown; step: the least time between columns, as a
+  /// fraction of the FFT's length
+  constructor(windowMs, step = 1 / 2) {
     this.duration = windowMs / 1000;
+    this.step = step;
     this.sr = 0; // sizes are set by the first segment
   }
 
@@ -97,7 +99,7 @@ export class SpectrogramTape {
     const span = sr * this.duration;
     this.sr = sr;
     this.n = Math.min(1024, Math.max(64, 2 ** Math.round(Math.log2(Math.max(1, span / 100)))));
-    this.hop = Math.max(this.n / 2, Math.ceil(span / SPECTRO_COLUMNS));
+    this.hop = Math.max(Math.ceil(this.n * this.step), Math.ceil(span / SPECTRO_COLUMNS));
     this.hopSec = this.hop / sr;
     this.bins = this.n / 2 + 1;
     this.cap = Math.ceil((1.5 * this.duration) / this.hopSec) + 2;

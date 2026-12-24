@@ -8,8 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A closer look on the Waveforms view, as on a helicorder: click a trace for two minutes
+  around that time, or drag along it for up to an hour.
+- **Spectrogram**, in the closer look, shows a spectrogram below the waveform.
+
 ### Changed
 
+- While scrolling is paused, panning the traces takes Shift and a drag, or two fingers on
+  a touch screen; a plain drag now selects time for a closer look.
 - Hovering over a phase arrival mark names its earthquake in a pop-up at the pointer:
   on the traces also with **Readout** off, and on a helicorder and in its closer look in
   place of the text in the bar above or the line below.

@@ -467,7 +467,7 @@
   .helibar .gain { display: flex; gap: 4px; align-items: center; }
   .helibar .gainval { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; }
   .helibox { position: relative; flex: 1; min-height: 0; background: var(--plot-bg); }
-  /* a closer look at the time selected on a helicorder: lib/helicorder.js
+  /* a closer look at the time selected on a trace or helicorder: lib/helicorder.js
      draws in .zoombox */
   dialog.zoom {
     position: fixed; z-index: 15; inset: auto; left: 50%; top: 8px; transform: translateX(-50%); /* viewer.js places it */
@@ -484,6 +484,10 @@
   .zoombar .close { position: absolute; top: 6px; right: 6px; }
   .zoombar .prev, .zoombar .next { flex: none; padding: 2px 8px; }
   .zoombox { position: relative; height: min(320px, 50vh); background: var(--plot-bg); }
+  .zoombox.spectro { height: min(520px, 65vh); }
+  .zoombar .spec { display: inline-flex; align-items: center; gap: 6px; }
+  .zoombar .spec svg { width: 14px; height: 14px; fill: currentColor; }
+  .zoombar .spec[aria-pressed=true] { background: var(--chip-bg); border-color: var(--chip-line); color: var(--chip-text); }
   .zoomfoot { display: flex; gap: 10px; min-height: 1.4em; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .zoomfoot .status { display: flex; gap: 6px; align-items: center; }
   .zoomfoot .readout { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -547,8 +551,10 @@
     font: 11px/12px system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--muted);
     text-align: right; white-space: pre;
   }
-  /* paused: drag to pan, wheel or pinch to zoom, double-click for live */
-  #traces.paused .trace .box, #traces.paused .trace canvas.spec { touch-action: none; cursor: grab; }
+  /* a click or drag selects time for a closer look; paused: Shift and drag (or
+     two fingers) to pan, wheel or pinch to zoom, double-click for live */
+  #traces .trace .box, #traces .trace canvas.spec { cursor: crosshair; }
+  #traces.paused .trace .box, #traces.paused .trace canvas.spec { touch-action: none; }
   #traces.paused.dragging .trace .box, #traces.paused.dragging .trace canvas.spec { cursor: grabbing; }
   #traces .crosshair {
     position: absolute; top: 0; bottom: 0; left: 0; width: 0; pointer-events: none;
@@ -869,8 +875,16 @@
         <li><b>Spectrograms</b> adds a spectrogram strip under every trace (see
           <a href="#help-spectro">Spectrograms</a>).</li>
         <li><b>Pause scrolling</b> holds the view while data keeps arriving. While it is
-          paused, drag to pan, and zoom with the mouse wheel or a pinch. <b>Resume</b>, or
+          paused, hold Shift and drag to pan (on a touch screen, drag with two fingers),
+          and zoom with the mouse wheel or a pinch. <b>Resume</b>, or
           a double-click on the traces, returns to live.</li>
+        <li id="help-closer"><b>A closer look:</b> click a trace to see two minutes around
+          that time at full resolution, or drag along it to choose up to an hour. The
+          selection is shaded and opens in a panel, showing the time and value under the
+          pointer. <b>◀</b> and <b>▶</b> step by the length shown. The panel opens with the
+          view's filter, and its own <b>Filter</b> changes only what it shows.
+          <b>Spectrogram</b> adds a spectrogram below the waveform, always of the recorded
+          data. Esc, <b>✕</b> or a press elsewhere closes it.</li>
       </ul>
       <p>Two buttons to the right of each trace toggle its own <b>spectrogram</b> (a
         small heat map) and open its <b>helicorder</b> (two lines of trace).</p>
@@ -910,9 +924,7 @@
           fit its spacing.</li>
         <li><b>A closer look:</b> click a line to see two minutes around that time at full
           resolution, or drag along the lines to choose up to an hour. The selection opens
-          in a panel over the helicorder, showing the time and value under the pointer.
-          <b>◀</b> and <b>▶</b> step by the length shown, and its own <b>Filter</b>
-          changes only what it shows. Esc, <b>✕</b> or a press elsewhere closes it.</li>
+          in the same panel as on the <a href="#help-closer">traces</a>.</li>
       </ul>
     </section>
 
@@ -921,7 +933,7 @@
       <p><b>Phase arrivals</b>, in the settings, marks the predicted arrivals of recent
         earthquakes. A red line labeled <b>P</b> marks the first P, and a green line
         labeled <b>S</b> the first S (ak135 model). They appear on the traces, as ticks
-        on helicorder lines, and in a helicorder's closer look. Hovering over
+        on helicorder lines, and in the closer look. Hovering over
         a mark names the event, its origin time, distance and depth in a pop-up (on a touch
         screen, touch and hold on a trace, or tap in the closer look).
         While any marks are in view, a banner at the bottom of the view lists their
@@ -997,7 +1009,9 @@
           menu, the settings, or the panel on a phone</dd>
         <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Move between the tabs, when a tab has
           focus</dd>
-        <dt>Drag, wheel, pinch</dt><dd>Pan and zoom the paused traces</dd>
+        <dt>Click, drag</dt><dd>A closer look at that time, on a trace or a helicorder</dd>
+        <dt><kbd>Shift</kbd> and drag, or two fingers</dt><dd>Pan the paused traces</dd>
+        <dt>Wheel, pinch</dt><dd>Zoom the paused traces</dd>
         <dt>Double-click</dt><dd>Return the paused traces to live</dd>
         <dt>Touch and hold</dt><dd>The readout, or a phase mark's event, on a touch screen</dd>
       </dl>
@@ -1164,7 +1178,7 @@
       <label title="Show a spectrogram under every trace; the spectrogram button on a trace toggles its own">
         <input id="spectro" type="checkbox"> Spectrograms</label>
       <button id="pause" aria-pressed="false"
-              title="Hold the view: then drag to pan, use the wheel or pinch to zoom, and double-click to return to live">Pause scrolling</button>
+              title="Hold the view: then Shift and drag (or two fingers) to pan, use the wheel or pinch to zoom, and double-click to return to live">Pause scrolling</button>
       <span id="source" class="when"></span>
     </div>
   </div>
@@ -1208,26 +1222,32 @@
       <span class="when"></span>
     </div>
     <div class="helibox"><div class="marktip" hidden></div></div>
-    <dialog class="zoom" aria-label="The time selected, at full resolution">
-      <div class="zoombar viewbar">
-        <span class="nav">
-          <button class="prev" title="The same length of time just before" aria-label="Earlier">◀</button>
-          <span class="range"></span>
-          <button class="next" title="The same length of time just after" aria-label="Later">▶</button>
-        </span>
-        <span class="title"></span>
-        <label title="Filter the samples shown (causal 4th-order Butterworth); starts as the helicorder's">Filter
-          <select class="filter"></select>
-        </label>
-        <button class="close icon" title="Close (Esc)" aria-label="Close">✕</button>
-      </div>
-      <div class="zoombox"><div class="marktip" hidden></div></div>
-      <div class="zoomfoot">
-        <span class="status"></span>
-        <span class="readout"></span>
-      </div>
-    </dialog>
   </div>
+</template>
+
+<!-- a closer look at the time selected on a trace or a helicorder, cloned by
+     viewer.js -->
+<template id="zoom-template">
+  <dialog class="zoom" aria-label="The time selected, at full resolution">
+    <div class="zoombar viewbar">
+      <span class="nav">
+        <button class="prev" title="The same length of time just before" aria-label="Earlier">◀</button>
+        <span class="range"></span>
+        <button class="next" title="The same length of time just after" aria-label="Later">▶</button>
+      </span>
+      <span class="title"></span>
+      <label title="Filter the samples shown (causal 4th-order Butterworth); starts as the view's">Filter
+        <select class="filter"></select>
+      </label>
+      <button class="spec" aria-pressed="false" title="Show a spectrogram below the waveform, of the data as recorded (unfiltered)">Spectrogram</button>
+      <button class="close icon" title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+    <div class="zoombox"><div class="marktip" hidden></div></div>
+    <div class="zoomfoot">
+      <span class="status"></span>
+      <span class="readout"></span>
+    </div>
+  </dialog>
 </template>
 
 <footer>
