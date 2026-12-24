@@ -2705,11 +2705,11 @@ class Viewer {
   }
 
   /// The height inside the main area below the traces' bar and history
-  /// progress (none while a helicorder is shown), CSS px
+  /// progress (none while a helicorder or the full screen is shown), CSS px
   room() {
     const main = document.querySelector("main");
     let room = main.clientHeight - cssPx(main, "padding-top") - cssPx(main, "padding-bottom");
-    if (!this.head.hidden) room -= this.head.offsetHeight + cssPx(this.head, "margin-bottom");
+    if (this.head.offsetHeight) room -= this.head.offsetHeight + cssPx(this.head, "margin-bottom");
     const banner = $("quakes");
     if (!banner.hidden) room -= banner.offsetHeight;
     return room;
@@ -3475,6 +3475,31 @@ function openHelp() {
   $("helpbody").focus(); // so the keys scroll it
 }
 
+/// Fill the screen with the view shown, or go back.  The page's root goes full
+/// screen, not the view, so the closer look, settings and help still show
+/// over it; index.html hides the rest under body.full.
+async function toggleFull() {
+  if (document.fullscreenElement) {
+    document.exitFullscreen();
+    return;
+  }
+  if (!$("traces")) return; // nothing viewed
+  setSettings(false);
+  closeMenu();
+  try {
+    await document.documentElement.requestFullscreen();
+  } catch (_) {
+    message("The browser did not allow full screen", true);
+  }
+}
+
+/// Full screen was entered or left, by the f key or the browser's own Esc
+function fullChanged() {
+  document.body.classList.toggle("full", !!document.fullscreenElement);
+  viewer.layout();
+  if (viewer.zoom) viewer.placeZoom();
+}
+
 // The theme: "system" follows the browser's light or dark preference
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 
@@ -3756,6 +3781,11 @@ function init() {
   document.addEventListener("keydown", (ev) => {
     if ($("help").open) return; // the help is modal; it closes itself on Esc
     if (ev.key === "Escape") {
+      // browsers leave full screen on Esc themselves, mostly without a key event
+      if (document.fullscreenElement) {
+        document.exitFullscreen();
+        return;
+      }
       if (viewer.heli?.cancelDrag() || viewer.plot?.cancelSelection()) return;
       if (viewer.zoom) {
         viewer.closeZoom();
@@ -3769,14 +3799,18 @@ function init() {
       } else if (narrow()) setSide(false);
       return;
     }
-    // [ shows or hides the panel and ] the settings, unless typing
+    // [ shows or hides the panel, ] the settings and f the full screen, unless typing
     const t = ev.target;
-    const typing = t instanceof HTMLElement && t.type !== "range" && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName));
+    const typing = t instanceof HTMLElement && !["range", "checkbox", "radio"].includes(t.type) && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName));
     if (typing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    if (ev.key === "[") setSide(!sideOpen());
-    else if (ev.key === "]") setSettings(!$("settings").classList.contains("on"));
+    if (ev.key === "f" || ev.key === "F") {
+      if (!ev.repeat) toggleFull();
+    } else if (ev.key === "[") {
+      if (!document.fullscreenElement) setSide(!sideOpen());
+    } else if (ev.key === "]") setSettings(!$("settings").classList.contains("on"));
     else if (ev.key === "?") openHelp();
   });
+  document.addEventListener("fullscreenchange", fullChanged);
   // the help: ✕, Esc or a press on the backdrop closes it, and its contents
   // scroll to a section without touching the page's address
   $("helpopen").onclick = openHelp;

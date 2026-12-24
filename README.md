@@ -233,6 +233,10 @@ make a site palette the default without listing it first, set `colors` in
   view. **Spectrogram** adds a spectrogram below the waveform, on the same time axis, and
   stays on for the next closer look until the page is reloaded. Esc, **✕** or a press
   elsewhere closes it. [Helicorders](#helicorders) open the same panel.
+- **Full screen.** The `f` key fills the screen with the traces alone, or the helicorder
+  shown, hiding the controls around them; at Plot height Auto the traces grow to fill it.
+  `f` or Esc goes back. With a closer look open, the first Esc leaves full screen and
+  the next closes it.
 - The arrow on the panel's edge (or the `[` key) slides the Data sources panel out of the
   way and back; while it is hidden, the arrow sits at the window's edge with the count
   of streams selected. On a narrow screen such as a phone the panel is a drawer over

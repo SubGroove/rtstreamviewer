@@ -679,6 +679,14 @@
     #helpbody dd { margin-bottom: 6px; }
   }
 
+  /* full screen (the f key): the view alone, without the page around it or
+     its bar; at Plot height Auto the traces fill the screen, however few */
+  body.full { grid-template: 1fr / 1fr; grid-template-areas: "main"; }
+  body.full header, body.full aside, body.full #sidehandle, body.full footer,
+  body.full .viewhead, body.full .helibar { display: none; }
+  body.full main { padding: 6px; }
+  body.full #traces { --trace-max: 100000px; }
+
   /* touch screens: rows and controls big enough to tap */
   /* where the readout can be too long for one line, room for two */
   @media (max-width: 760px) {
@@ -1090,7 +1098,9 @@
         <dt><kbd>[</kbd></dt><dd>Hide or show the Data sources panel</dd>
         <dt><kbd>]</kbd></dt><dd>Open or close the settings</dd>
         <dt><kbd>?</kbd></dt><dd>Open this help</dd>
-        <dt><kbd>Esc</kbd></dt><dd>Close what is open: this help, a closer look, a
+        <dt><kbd>f</kbd></dt><dd>Fill the screen with the view shown, the traces or a
+          helicorder, or go back</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Leave full screen, or close what is open: this help, a closer look, a
           menu, the settings, or the panel on a phone</dd>
         <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Move between the tabs, when a tab has
           focus</dd>
