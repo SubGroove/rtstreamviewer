@@ -9,6 +9,7 @@ import {
   commandsV3,
   commandsV4,
   codesPattern,
+  compactPatterns,
   discover,
   streamPattern,
   v3Selector,
@@ -375,6 +376,62 @@ test("codesPattern builds a stream pattern from the codes", () => {
   assert.ok(streamPattern(codesPattern({ net: "IU", chan: "BH[ZN]" })).test("IU_ANMO_00_B_H_Z"));
   assert.ok(streamPattern(codesPattern({ loc: "--" })).test("XX_STA__H_H_Z"));
   assert.ok(!streamPattern(codesPattern({ loc: "--" })).test("IU_ANMO_00_B_H_Z"));
+});
+
+/// The streams of `list` that entries select
+function matched(entries, list) {
+  const res = entries.map(streamPattern);
+  return list.filter((id) => res.some((re) => re.test(id)));
+}
+
+test("compactPatterns writes picked streams as patterns exact on the list", () => {
+  const chans = (sta, codes) => codes.split(" ").map((c) => `${sta}_${c}`);
+  const all = [
+    ...chans("IU_ANMO", "00_B_H_1 00_B_H_2 00_B_H_Z 00_L_H_Z 10_B_H_Z"),
+    ...chans("IU_COLA", "00_B_H_E 00_B_H_N 00_B_H_Z 00_L_H_Z"),
+    ...chans("IU_MAJO", "00_B_H_1 00_B_H_2 00_B_H_Z 00_L_H_Z"),
+    ...chans("II_BFO", "00_B_H_Z 00_L_H_Z"),
+  ];
+  const pick = (re) => all.filter((id) => re.test(id));
+  const compact = (ids, selected) => compactPatterns(ids, all, selected);
+  assert.deepEqual(compact([]), []);
+  assert.deepEqual(compact(["IU_ANMO_00_B_H_Z"]), ["IU_ANMO_00_B_H_Z"], "one stream is its ID");
+  assert.deepEqual(compact(pick(/ANMO_00_B/)), ["IU_ANMO_00_B_H_?"]);
+  assert.deepEqual(compact(pick(/ANMO_00_B_H_[1Z]/)), ["IU_ANMO_00_B_H_[1Z]"], "a part, as a set");
+  assert.deepEqual(compact(pick(/IU_.*_00_B_H_Z/)), ["IU_*_00_B_H_Z"]);
+  assert.deepEqual(compact(pick(/(ANMO|COLA)_00_B_H_Z/)), ["IU_ANMO_00_B_H_Z", "IU_COLA_00_B_H_Z"], "not every station");
+  assert.deepEqual(compact(pick(/IU_.*_00_B/)), ["IU_*_00_B_H_?"], "channels that differ by station");
+  assert.deepEqual(compact(pick(/ANMO/)), ["IU_ANMO_*_*"], "a whole station");
+  assert.deepEqual(compact(pick(/IU/)), ["IU_*_*_*"], "a whole network");
+  assert.deepEqual(compact(all), ["*_*_*_*"], "every stream");
+  const had = new Set(["IU_ANMO_00_B_H_2"]);
+  assert.deepEqual(compact(pick(/ANMO_00_B_H_[1Z]/), had), ["IU_ANMO_00_B_H_?"], "may match those selected");
+});
+
+test("compactPatterns keeps labels, empty locations and irregular IDs apart", () => {
+  const all = ["XX_A__B_H_N", "XX_A__B_H_Z", "XX_A__H_H_Z", "XX_A__B_H_N:LL", "XX_A__B_H_Z:LL", "XX_A__B_H_Z:QQ", "XX_A_LOG", "ODD"];
+  assert.deepEqual(compactPatterns(["XX_A__B_H_N", "XX_A__B_H_Z"], all), ["XX_A__B_H_?"]);
+  assert.deepEqual(compactPatterns(all.slice(3, 6), all), ["XX_A__B_H_?:LL", "XX_A__B_H_Z:QQ"]);
+  assert.deepEqual(compactPatterns(["XX_A_LOG", "ODD"], all), ["ODD", "XX_A_LOG"]);
+});
+
+test("compactPatterns selects just what was picked, whatever is picked", () => {
+  let seed = 7;
+  const rand = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const all = [];
+  for (const net of ["IU", "II", "U"])
+    for (const sta of ["A", "AB", "ANMO", "COLA"])
+      for (const loc of ["", "00", "10"])
+        for (const chan of ["B_H_1", "B_H_Z", "H_N_Z", "L_D_", "B_H_Z:LL", "VEL_X_Y"]) if (rand(4)) all.push(`${net}_${sta}_${loc}_${chan}`);
+  for (let i = 0; i < 300; i++) {
+    const of = 1 + rand(8);
+    const by = rand(2) ? codesPattern({ net: ["", "IU"][rand(2)], chan: ["BH?", "", "B*"][rand(3)] }) : "*";
+    const ids = matched([by], all).filter(() => rand(8) < of);
+    const selected = new Set(all.filter(() => i % 2 && !rand(5)));
+    const got = new Set(matched(compactPatterns(ids, all, selected), all));
+    assert.ok(ids.every((id) => got.has(id)), "all of them");
+    assert.ok([...got].every((id) => ids.includes(id) || selected.has(id)), "and no others");
+  }
 });
 
 /// A session not connected, for reselect's resume points

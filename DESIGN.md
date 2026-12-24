@@ -147,7 +147,7 @@ dearly are bounded (`durationParam`, `refreshSeconds`): `depth` 10 s to 24 h
 (the history asked of the server for every stream, and held), `helispan` 10 min
 to 7 days, `heliline` 1 min to 6 h and at most 1000 lines, each otherwise the
 default; `eventrefresh` 60 to 86400 s, as a longer timer overflows and fires at
-once.
+once. `openstations` is any whole number from 0, else the default 5.
 
 The first server is `server`, `streams` and `proto`, as before there were more;
 server n is `server<n>`, `streams<n>` and `proto<n>` from 2 up, ending at the first
@@ -167,16 +167,30 @@ server or not (an ID not listed is requested anyway), and the streams whose whol
 again on each stream list load, so a pattern follows the server connected. Sets in a
 pattern, like its other wildcards, never match the `:` before a label (`globSource`).
 
-There is one way to select: the Net, Sta, Loc and Chan boxes, with the Label choice
-shown when the server lists labeled copies, make an entry (`codesPattern` in seedlink.js;
-a label becomes the `:LABEL` suffix, "Any label" `:*`, and "With and without" makes two
-entries, `builderGlobs`) and **Add** appends it; a tile for each entry removes
-it. The boxes are also the stream list's filter (`streamFilter`), with the same pattern
-and test, so the list shows exactly the streams **Add** would select. The list has no
-checkboxes: a click on a station or stream fills the boxes with its codes, and a full
-set of codes makes a plain ID. Keeping a single path means a selection is always a
-short list of entries to show, put in a link, and remove, with no hand edits to
-reconcile with patterns.
+Selecting takes three steps, in the card's order: narrow the list, tick, add.
+
+- **Narrow.** The Net, Sta, Loc and Chan boxes, with the Label choice shown when the server
+  lists labeled copies, make a pattern (`codesPattern` in seedlink.js; a label becomes the
+  `:LABEL` suffix, "Any label" `:*`, and "With and without" makes two, `builderGlobs`),
+  and the list shows the streams it matches (`streamFilter`). Stations start closed unless
+  fewer than `openstations` are listed (`stationOpen`).
+- **Tick.** Ticks (`Source.ticked`) are a draft, kept through changes of the boxes and
+  never part of the selection, the view or a link.
+- **Add.** `pendingAdd` works out the entries, and both the "Will add" preview and the
+  **Add** button use it, so what is shown is what is added. With nothing ticked they are
+  the boxes' pattern; otherwise the streams ticked, as patterns.
+
+`compactPatterns` turns the ticks into patterns. It merges IDs alike but for one code,
+subsource first and network last, under a wildcard, or a `[set]` for single characters;
+then, where several entries are left for all of a location, station or network, it takes
+the one pattern for that. A wildcard is used only if, on the server's list now, it matches
+nothing but streams ticked or already selected; a code the ticks share is kept. Such a
+pattern can take in a stream the server lists later: that was preferred to long lists of
+exact IDs. The boxes' own pattern is used when it selects just the streams ticked.
+
+A stream selected already is removed by its entry's tile, not in the list: taking one
+stream out of a pattern would mean rewriting an entry the user made. A selection thus
+stays a list of entries to show, put in a link, and remove.
 
 ## Data flow
 

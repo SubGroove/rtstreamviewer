@@ -25,8 +25,9 @@
 // station: three distances in degrees and four magnitudes, from mag 1
 // within dist 1, mag 2 within dist 2, mag 3 within dist 3, mag 4 beyond;
 // 2,20,100 and 2.5,4,5,6 by default), colors (a trace palette's name,
-// from --palettes in the page's CSS; the first when absent) and onecolor (0:
-// the traces take the palette's colours in turn).  A stream key in spectro, heli and tab is the
+// from --palettes in the page's CSS; the first when absent), onecolor (0:
+// the traces take the palette's colours in turn) and openstations (a stream
+// list of fewer stations than this shows their channels; 5 when absent).  A stream key in spectro, heli and tab is the
 // stream ID for the first server and "N/ID" for server N.  The on/off
 // parameters take 1 or 0.  defaults.toml beside the page, when there is
 // one, sets defaults as TOML keys, such as `streams = ["IU_*"]` and
@@ -54,7 +55,7 @@
 //
 // Copyright 2026 Chad Trabant
 
-import { baseId, codesPattern, discover, labelOf, splitId, streamPattern } from "./lib/seedlink.js";
+import { baseId, codesPattern, compactPatterns, discover, labelOf, splitId, streamPattern } from "./lib/seedlink.js";
 import { Plot, colorList, formatLocalTime, formatTime, localLabel, zoneName } from "./lib/plot.js";
 import { SpectrogramTape } from "./lib/spectrogram.js";
 import { HeliData, Helicorder, Snippet, SnippetData, heliColumnMs, lineLayout } from "./lib/helicorder.js";
@@ -74,6 +75,8 @@ import { firstArrivals } from "./lib/traveltime.js";
 import { defaultParams, parseToml } from "./lib/defaults.js";
 
 const MANY_STREAMS = 500; // above this, a word about memory and setup
+const OPEN_STATIONS = 5; // a list of fewer stations than this shows their channels (index.html)
+const PREVIEW_ROWS = 100; // entries listed under Will add at most
 const IDLE_SECONDS = 600; // also stated in the "Hide idle" tooltip in index.html
 const THEME_KEY = "rtstreamviewer.theme"; // localStorage, also read by index.html
 /// The view, as URL parameters that differ from the defaults (sessionStorage),
@@ -265,6 +268,7 @@ function options(get) {
     eventRule: parseEventRule(get("eventdist"), get("eventmag")),
     colors: PALETTES.includes(get("colors")) ? get("colors") : PALETTES[0] || "",
     oneColor: flag(get("onecolor"), true),
+    openStations: stationCount(get("openstations")),
     // images, relative to the page; "" for none.  The header icon follows
     // the favicon unless set, as in ringserver-nt
     favicon: get("favicon") ?? ICON,
@@ -300,6 +304,7 @@ class Source {
     this.matches = new Map(); // entry -> the streams on the list it matches
     this.selected = new Set(picks.filter((p) => !isPattern(p))); // stream IDs to view: the entries' matches
     this.codes = { net: "", sta: "", loc: "", chan: "", label: "" }; // the pattern builder's boxes, while another card is open
+    this.ticked = new Set(); // stream IDs ticked in the list, to add: a draft, not yet selected
     this.opened = new Set(); // stations the user opened in the list
     this.closed = new Set(); // stations the user closed in the list
     this.hideIdle = false;
@@ -324,6 +329,7 @@ class Source {
     this.groups = []; // streams by station, as groupStreams makes them
     this.listError = ""; // why the last stream list load failed
     this.organization = ""; // as the server reports it (INFO ID)
+    this.ticked.clear();
     this.opened.clear();
     this.closed.clear();
   }
@@ -449,6 +455,7 @@ function viewParams() {
   put("depth", state.depth, base.depth);
   put("colors", state.colors, base.colors);
   put("onecolor", onOff(state.oneColor), onOff(base.oneColor));
+  put("openstations", String(state.openStations), String(base.openStations));
   put("height", state.height, base.height);
   for (const name of ["demean", "detrend", "smooth", "delay", "readout", "individual", "phases"]) {
     put(name, onOff(state[name]), onOff(base[name]));
@@ -621,6 +628,13 @@ function refreshSeconds(value) {
   return Number.isNaN(s) ? EVENT_REFRESH : Math.min(EVENT_REFRESH_MAX, Math.max(EVENT_REFRESH, s));
 }
 
+/// The openstations value, from a parameter or the settings box: a whole
+/// number, 0 (stations start closed) or more; else OPEN_STATIONS
+function stationCount(value) {
+  const text = String(value ?? "").trim();
+  return /^\d{1,9}$/.test(text) ? Number(text) : OPEN_STATIONS;
+}
+
 /// A stream as listed by discover, for the stream list
 function makeStream({ id, format, endTime }) {
   const split = splitId(id);
@@ -661,18 +675,13 @@ function expandPatterns(src) {
   return src.entries.filter((e) => isPattern(e) && !src.matches.get(e).length);
 }
 
-/// Add stream IDs or patterns to a server's selection, each a tile; those
-/// already selected are left as they are
+/// Add stream IDs or patterns, none there already, to a server's
+/// selection, each a tile
 function addEntries(src, adds) {
-  const fresh = adds.filter((a) => !src.entries.some((e) => e.toUpperCase() === a.toUpperCase()));
-  if (!fresh.length) {
-    message(`${adds.join(" and ")} ${adds.length > 1 ? "are" : "is"} already selected`);
-    return;
-  }
-  src.entries.push(...fresh);
+  src.entries.push(...adds);
   expandPatterns(src);
   if (src.loaded)
-    message(fresh.some((e) => src.matches.get(e).length) ? "" : `No streams on the server's list match ${fresh.join(" or ")}`);
+    message(adds.some((e) => src.matches.get(e).length) ? "" : `No streams on the server's list match ${adds.join(" or ")}`);
   selectionChanged();
 }
 
@@ -694,6 +703,7 @@ function selectionChanged() {
 function renderSelection() {
   const src = openSource();
   if (!src) return;
+  $("selnum").textContent = src.selected.size ? src.selected.size.toLocaleString() : "";
   $("selclear").hidden = !src.entries.length;
   $("selnote").hidden = src.entries.length > 0;
   $("tiles").replaceChildren(
@@ -732,6 +742,149 @@ function renderSelection() {
       return tile;
     }),
   );
+}
+
+// ---------------------------------------------------------------- will add
+
+/// What Add would add to a server's selection, which "Will add" shows: for
+/// the streams ticked, patterns that select them (the boxes' own when it
+/// selects just those), else the boxes' pattern.  Returns {entries, fresh}:
+/// each entry {text, ids: the listed streams it selects, had: how many of
+/// them are selected already, present: it is in the selection}, and the
+/// number of streams new to the selection.
+function pendingAdd(src) {
+  const typed = filtering(src) ? builderGlobs(src.codes) : [];
+  const matches = (glob) => {
+    if (!isPattern(glob)) return src.byId.has(glob) ? [glob] : [];
+    const re = streamPattern(glob);
+    return src.streams.filter((s) => re.test(s.id)).map((s) => s.id);
+  };
+  let entries = typed.map((text) => ({ text, ids: matches(text) }));
+  if (src.ticked.size) {
+    const found = new Set(entries.flatMap((e) => e.ids));
+    const exact =
+      [...src.ticked].every((id) => found.has(id)) &&
+      [...found].every((id) => src.ticked.has(id) || src.selected.has(id));
+    if (exact) entries = entries.filter((e) => e.ids.some((id) => src.ticked.has(id)));
+    else {
+      const texts = compactPatterns(src.ticked, src.streams.map((s) => s.id), src.selected);
+      entries = texts.map((text) => ({ text, ids: null })); // matched below, those shown
+    }
+  }
+  const have = new Set(src.entries.map((e) => e.toUpperCase()));
+  // the streams ticked are the ones added: compactPatterns is exact
+  const fresh = src.ticked.size
+    ? src.ticked.size
+    : new Set(entries.flatMap((e) => e.ids).filter((id) => !src.selected.has(id))).size;
+  return {
+    entries: entries.map((e) => ({
+      text: e.text,
+      get ids() {
+        return (e.ids ??= matches(e.text));
+      },
+      get had() {
+        return this.ids.filter((id) => src.selected.has(id)).length;
+      },
+      present: have.has(e.text.toUpperCase()),
+    })),
+    fresh,
+  };
+}
+
+/// Show what Add would add, for the open server, on the button too
+function renderPending() {
+  const src = openSource();
+  if (!src) return;
+  const { entries, fresh } = pendingAdd(src);
+  const plural = (n) => `${n.toLocaleString()} stream${n === 1 ? "" : "s"}`;
+  const rows = entries.slice(0, PREVIEW_ROWS).map((e) => {
+    const row = document.createElement("div");
+    row.className = "entry";
+    const text = document.createElement("span");
+    text.className = "id";
+    text.textContent = text.title = e.text;
+    row.append(text);
+    const n = document.createElement("span");
+    n.className = "n";
+    const said = [];
+    if (e.present) said.push("already selected");
+    else if (src.loaded) {
+      const count = e.ids.length;
+      if (!count) said.push(isPattern(e.text) ? "no streams match" : "not in the server's list: requested anyway");
+      else {
+        said.push(plural(count));
+        if (e.had) said.push(e.had === count ? "all already selected" : `${e.had.toLocaleString()} already selected`);
+        if (src.hideIdle && !src.ticked.size) {
+          const idle = e.ids.filter((id) => src.byId.get(id).idle && !src.selected.has(id)).length;
+          if (idle) said.push(`${idle.toLocaleString()} idle and hidden`);
+        }
+      }
+      row.classList.toggle("none", !count);
+    }
+    n.textContent = said.join(", ");
+    row.append(n);
+    return row;
+  });
+  const note = (text) => Object.assign(document.createElement("div"), { className: "entrynote", textContent: text });
+  if (entries.length > PREVIEW_ROWS) rows.push(note(`and ${(entries.length - PREVIEW_ROWS).toLocaleString()} more entries`));
+  if (src.ticked.size) {
+    const keep = streamFilter(src);
+    const away = [...src.ticked].filter((id) => !keep(src.byId.get(id))).length;
+    if (away) rows.push(note(`${away.toLocaleString()} ticked ${away === 1 ? "stream is" : "streams are"} not listed now`));
+  }
+  if (!rows.length) rows.push(note("Enter codes or tick streams"));
+  $("pending").replaceChildren(...rows);
+  $("untick").hidden = !src.ticked.size;
+  const adds = entries.filter((e) => !e.present);
+  $("badd").disabled = !adds.length;
+  $("badd").textContent = !adds.length
+    ? "Add"
+    : fresh
+      ? `Add ${plural(fresh)}`
+      : adds.every((e) => !isPattern(e.text))
+        ? src.loaded
+          ? "Add anyway"
+          : "Add"
+        : "Add pattern";
+}
+
+/// Tick streams for Add, or untick them, and show it: the rows stay as
+/// they are.  Streams already selected are left out.
+function tickStreams(streams, on) {
+  const src = list.src;
+  for (const s of streams) {
+    if (on && !src.selected.has(s.id)) src.ticked.add(s.id);
+    else src.ticked.delete(s.id);
+  }
+  // the rows are painted again: keep the focus on the box it is on
+  const row = document.activeElement?.closest?.(".sta, .chan")?._row;
+  paintList(true);
+  if (row) [...list.window.children].find((n) => n._row === row)?.querySelector("input").focus({ preventScroll: true });
+  renderAllBox();
+  renderPending();
+}
+
+/// Set a box standing for several streams: ticked when all are ticked or
+/// selected, part ticked when some are; it can't be used when there is
+/// nothing left to tick
+function setGroupBox(box, src, streams) {
+  const added = streams.filter((s) => src.selected.has(s.id)).length;
+  const on = added + streams.filter((s) => src.ticked.has(s.id)).length;
+  box.checked = streams.length > 0 && on === streams.length;
+  box.indeterminate = on > 0 && on < streams.length;
+  box.disabled = added === streams.length;
+  return { added, on };
+}
+
+/// "All listed", and the count of what is listed
+function renderAllBox() {
+  const src = openSource();
+  const listed = list.stations.flatMap((r) => r.shown);
+  setGroupBox($("tickall"), src, listed);
+  const n = list.stations.length;
+  $("bcount").textContent = !src.loaded
+    ? ""
+    : `${listed.length.toLocaleString()} stream${listed.length === 1 ? "" : "s"} in ${n.toLocaleString()} station${n === 1 ? "" : "s"}`;
 }
 
 // ---------------------------------------------------------------- pattern builder
@@ -798,31 +951,14 @@ function idCodes(id) {
   return { net, sta, loc: loc || "--", chan: chan.join(chan.every((c) => c.length === 1) ? "" : "_") };
 }
 
-/// The builder's pattern, its count of matches and, for each box, the
-/// codes on the open server's list that fit the other boxes
+/// Take in the builder's boxes: the open server's filter, and for each box
+/// the codes on its list that fit the other boxes
 function updateBuilder() {
   const src = openSource();
   if (!src) return;
-  const codes = builderCodes();
-  src.codes = codes;
-  const any = filtering(src);
-  $("badd").disabled = !any;
-  $("bclear").hidden = !any;
-  const glob = builderGlobs(codes).join(" + ");
-  const count = $("bcount");
-  count.textContent = any ? glob : "Enter codes to list and add streams";
-  if (!any) {
-    count.title = "";
-    return updateSuggestions(src, codes);
-  }
-  if (!src.loaded) {
-    count.title = "";
-    return;
-  }
-  const test = matcher(builderGlobs(codes));
-  const n = src.streams.filter((s) => test(s.id)).length;
-  count.textContent = `${glob}: ${n ? `${n.toLocaleString()} stream${n === 1 ? "" : "s"}` : "no streams match"}`;
-  updateSuggestions(src, codes);
+  src.codes = builderCodes();
+  $("bclear").hidden = !filtering(src);
+  updateSuggestions(src, src.codes);
 }
 
 /// For each box, the codes on the open server's list that fit the other boxes
@@ -856,29 +992,23 @@ function showBuilder(src) {
   updateBuilder();
 }
 
-/// Fill the boxes with codes from the list (a station's or a stream's),
-/// narrowing the list to them, ready to Add
-function fillCodes(codes) {
-  for (const f of CODE_FIELDS) $(`b${f}`).value = codes[f] || "";
-  $("blabel").value = codes.label || "";
-  if ($("blabel").selectedIndex < 0) $("blabel").value = "";
+/// Empty the boxes, listing every stream
+function resetBuilder() {
+  for (const f of CODE_FIELDS) $(`b${f}`).value = "";
+  $("blabel").value = "";
   updateBuilder();
   renderList();
-  $("badd").focus({ preventScroll: true });
+  $("bnet").focus({ preventScroll: true });
 }
 
 /// Whether the pattern builder's boxes hold anything: they then filter the list
 const filtering = (src) => Object.values(src.codes).some((v) => v.trim() !== "");
 
-/// Whether a stream passes the pattern builder's boxes, matching just the
-/// streams Add would select, and the "Hide idle" box
+/// Whether a stream passes the pattern builder's boxes, matched as the
+/// pattern they make is, and the "Hide idle" box
 function streamFilter(src) {
   const test = filtering(src) ? matcher(builderGlobs(src.codes)) : null;
   return (s) => (!test || test(s.id)) && !(src.hideIdle && s.idle && !src.selected.has(s.id));
-}
-
-function visibleStreams(src) {
-  return src.streams.filter(streamFilter(src));
 }
 
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -905,7 +1035,8 @@ const OVERSCAN = 10;
 
 const list = {
   src: null, // the Source listed
-  rows: [], // {station, shown, open} or {stream}
+  stations: [], // the stations listed, {station, shown, open}: shown, their streams listed
+  rows: [], // those, each followed by {stream} for its streams when open
   spacer: null, // sized to every row, holding .rows
   window: null, // the rows painted, from row `first` up to `last`
   first: 0,
@@ -914,11 +1045,11 @@ const list = {
   builderOf: null, // the stream list the pattern builder last read
 };
 
-/// Stations start closed; a filter opens the stations it matches
-function stationOpen(src, station, filtering) {
+/// A station is as the user left it, else open when `few` stations are listed
+function stationOpen(src, station, few) {
   if (src.opened.has(station)) return true;
   if (src.closed.has(station)) return false;
-  return filtering;
+  return few;
 }
 
 /// A line of text in place of the list
@@ -935,6 +1066,7 @@ function renderList() {
   const el = $("streamlist");
   const src = openSource();
   updateSelCount();
+  list.stations = [];
   list.rows = [];
   list.src = src;
   if (!src) return;
@@ -943,8 +1075,17 @@ function renderList() {
   if (list.builderOf !== src.streams) {
     list.builderOf = src.streams;
     updateLabels(src);
-    updateBuilder(); // its count and suggestions, from the list now in
+    updateBuilder(); // its suggestions, from the list now in
   }
+  if (src.loaded && src.status !== "loading") {
+    const keep = streamFilter(src);
+    for (const g of src.groups) {
+      const shown = g.streams.filter(keep);
+      if (shown.length) list.stations.push({ station: g.station, shown, open: false });
+    }
+  }
+  renderAllBox();
+  renderPending();
   if (!src.url) {
     el.replaceChildren();
     return;
@@ -975,17 +1116,14 @@ function renderList() {
     el.replaceChildren(listNote("The server lists no streams."));
     return;
   }
-  const keep = streamFilter(src);
-  const narrowed = filtering(src);
-  for (const g of src.groups) {
-    const shown = g.streams.filter(keep);
-    if (!shown.length) continue;
-    const open = stationOpen(src, g.station, narrowed);
-    list.rows.push({ station: g.station, shown, open });
-    if (open) for (const s of shown) list.rows.push({ stream: s });
+  const few = list.stations.length < state.openStations;
+  for (const r of list.stations) {
+    r.open = stationOpen(src, r.station, few);
+    list.rows.push(r);
+    if (r.open) for (const s of r.shown) list.rows.push({ stream: s });
   }
   if (!list.rows.length) {
-    el.replaceChildren(listNote("No streams match the Net, Sta, Loc and Chan codes."));
+    el.replaceChildren(listNote(filtering(src) ? "No streams match the Net, Sta, Loc and Chan codes." : "Every stream is idle, and hidden."));
     return;
   }
   if (!list.spacer || list.spacer.parentNode !== el) {
@@ -1002,7 +1140,7 @@ function renderList() {
 }
 
 /// Paint the rows in view.  Rows still in view are kept, so scrolling
-/// adds and removes rows only at the edges (and a focused checkbox stays).
+/// adds and removes rows only at the edges (and a focused box stays).
 function paintList(force = false) {
   const el = $("streamlist");
   if (!list.spacer || list.spacer.parentNode !== el) return;
@@ -1046,60 +1184,79 @@ function toggleStation(station, open) {
   }
 }
 
+/// A tick box for a row
+function tickBox(label) {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.setAttribute("aria-label", label);
+  return box;
+}
+
 function stationRow(r) {
   const src = list.src;
   const row = document.createElement("div");
-  const nsel = r.shown.filter((s) => src.selected.has(s.id)).length;
-  row.className = nsel ? "sta on" : "sta";
+  const box = tickBox(`Tick ${r.station}'s streams listed`);
+  const { added, on } = setGroupBox(box, src, r.shown);
+  const total = r.shown.length;
+  row.className = on ? "sta on" : "sta";
+  box.title = box.disabled ? "Already selected" : `Tick ${r.station}'s streams listed, to add`;
+  box.onchange = () => tickStreams(r.shown, box.checked);
   const twisty = document.createElement("button");
   twisty.className = "twisty";
   twisty.textContent = r.open ? "▾" : "▸";
   twisty.title = r.open ? "Hide channels" : "Show channels";
+  twisty.setAttribute("aria-label", `${twisty.title} of ${r.station}`);
   twisty.setAttribute("aria-expanded", String(r.open));
   twisty.onclick = () => toggleStation(r.station, !r.open);
   const name = document.createElement("button");
   name.className = "name";
+  name.tabIndex = -1; // the same as the arrow
   name.textContent = r.station;
-  name.title = `List ${r.station}'s streams, ready to add`;
-  const [net, sta] = r.station.split("_");
-  name.onclick = () => fillCodes({ net, sta });
+  name.title = twisty.title;
+  name.onclick = twisty.onclick;
   const n = document.createElement("span");
   n.className = "badge";
-  n.textContent = nsel ? `${nsel}/${r.shown.length}` : r.shown.length;
-  n.title = nsel ? `${nsel} of ${r.shown.length} selected` : `${r.shown.length} streams`;
-  row.append(twisty, name, n);
+  n.textContent = on ? `${on}/${total}` : total;
+  n.title = [`${total} listed`, on > added && `${on - added} ticked`, added && `${added} already selected`].filter(Boolean).join(", ");
+  row.append(box, twisty, name);
+  if (added === total) row.append(addedTag());
+  row.append(n);
   return row;
+}
+
+/// The mark of a row whose streams are selected already
+function addedTag() {
+  return Object.assign(document.createElement("span"), { className: "added", textContent: "added" });
 }
 
 function channelRow(s) {
   const src = list.src;
-  const row = document.createElement("button");
-  const on = src.selected.has(s.id);
-  row.className = `chan${s.idle ? " stale" : ""}${on ? " on" : ""}`;
+  const row = document.createElement("label");
+  const added = src.selected.has(s.id);
+  const box = tickBox(s.id);
+  box.checked = added || src.ticked.has(s.id);
+  box.disabled = added;
+  box.onchange = () => tickStreams([s], box.checked);
+  row.className = `chan${s.idle ? " stale" : ""}${box.checked ? " on" : ""}`;
+  const by = added ? src.entries.filter((e) => src.matches.get(e)?.includes(s.id)) : [];
   row.title =
-    `${s.id}${on ? " (selected)" : ""}` +
+    s.id +
     (s.end ? `\nlatest data ${new Date(s.end).toISOString().replace(".000Z", "Z")}` : "") +
-    "\nClick to put its codes in the boxes";
-  row.onclick = () => {
-    const c = idCodes(s.id);
-    if (c) fillCodes({ ...c, label: s.label });
-  };
-  const mark = document.createElement("span");
-  mark.className = "mark";
-  mark.textContent = on ? "✓" : "";
+    (added ? `\nSelected by ${by.join(" and ")}: remove that under Selected to take it away` : "");
   const fmt = document.createElement("span");
   fmt.className = "fmt";
   fmt.textContent = s.format ? `mseed${s.format}` : "";
   // an empty location code is shown as "--", as in SeedLink v3
   const name = s.rest ? (s.rest.startsWith("_") ? `--${s.rest}` : s.rest) : s.base;
-  row.append(mark, name);
+  row.append(box, name);
   if (s.label) {
     const tag = document.createElement("span");
     tag.className = "label";
     tag.textContent = s.label;
-    tag.title = src.filters[s.label] || `labeled copy: choose ${s.label} under Label`;
+    tag.title = src.filters[s.label] || `labeled copy: ${s.label}`;
     row.append(tag);
   }
+  if (added) row.append(addedTag());
   row.append(fmt);
   return row;
 }
@@ -1311,6 +1468,7 @@ function renderAddress(src, focus = false) {
   $("pass").value = src.pass;
   $("stationbox").hidden = !src.url;
   $("patternbox").hidden = !src.url;
+  $("choices").hidden = !src.url;
   $("stationbox").open = src.stationOpen;
   if (document.activeElement !== $("stationws")) $("stationws").value = src.stationWs;
   $("stationsum").textContent = src.stationWs ? hostOf(src.stationWs) : "None";
@@ -3082,6 +3240,7 @@ async function listStreams(src) {
     src.status = "ok";
     src.loaded = true;
     const unmatched = expandPatterns(src);
+    src.ticked = new Set([...src.ticked].filter((id) => src.byId.has(id) && !src.selected.has(id)));
     const missing = [...src.selected].filter((id) => !src.byId.has(id));
     const from = state.sources.length > 1 ? ` on ${src.host}` : "";
     message(
@@ -3326,6 +3485,7 @@ function init() {
   $("phases").checked = state.phases;
   $("eventws").value = state.eventWs;
   $("eventrefresh").value = state.eventRefresh;
+  $("openstations").value = state.openStations;
   showEventRule();
   updateSpectroBox();
   $("onecolor").checked = state.oneColor;
@@ -3533,7 +3693,12 @@ function init() {
     expandPatterns(src);
     selectionChanged();
   };
-  $("bclear").onclick = () => fillCodes({});
+  $("bclear").onclick = resetBuilder;
+  $("tickall").onchange = () => tickStreams(list.stations.flatMap((r) => r.shown), $("tickall").checked);
+  $("untick").onclick = () => {
+    openSource().ticked.clear();
+    renderList();
+  };
   let builderTimer = null;
   $("blabel").onchange = () => {
     updateBuilder();
@@ -3553,7 +3718,10 @@ function init() {
     clearTimeout(builderTimer);
     updateBuilder();
     const src = openSource();
-    if (filtering(src)) addEntries(src, builderGlobs(builderCodes()));
+    const adds = pendingAdd(src).entries.filter((e) => !e.present);
+    if (!adds.length) return;
+    src.ticked.clear();
+    addEntries(src, adds.map((e) => e.text));
   };
   let painting = false;
   $("streamlist").onscroll = () => {
@@ -3638,6 +3806,12 @@ function init() {
     state.eventRefresh = seconds;
     saveView();
     viewer.syncEvents(false);
+  };
+  $("openstations").onchange = () => {
+    state.openStations = stationCount($("openstations").value);
+    $("openstations").value = state.openStations;
+    saveView();
+    renderList();
   };
   for (const id of EVENT_RULE_INPUTS) $(id).onchange = changeEventRule;
   $("pause").onclick = () => viewer.setPaused(!viewer.userPaused);

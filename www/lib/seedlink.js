@@ -123,6 +123,89 @@ export function codesPattern({ net = "", sta = "", loc = "", chan = "", label = 
   return `${code(net) || "*"}_${code(sta) || "*"}_${l === "--" ? "" : l || "*"}_${c}${lab}`;
 }
 
+/// Stream patterns and IDs that select `ids`, as few as the streams' codes
+/// allow.  Every pattern matches, of `streams` (stream IDs, the server's
+/// list), only streams in `ids` or in `selected` (a Set, those selected
+/// already), and between them the entries match all of `ids`.  A code that
+/// is the same throughout stays as it is, so one stream gives its own ID.
+/// Labels are never put under a wildcard, and an ID that does not have six
+/// plain codes is given as it is.
+export function compactPatterns(ids, streams, selected = new Set()) {
+  const picked = new Set(ids);
+  const out = [];
+  const byLabel = new Map(); // label -> the picked IDs' codes
+  for (const id of picked) {
+    const globs = baseId(id).split("_");
+    if (globs.length !== 6 || !globs.every((g) => /^[A-Z0-9-]*$/i.test(g))) {
+      out.push(id);
+      continue;
+    }
+    const label = labelOf(id);
+    if (!byLabel.has(label)) byLabel.set(label, []);
+    byLabel.get(label).push(globs);
+  }
+
+  // the streams a pattern may match: all with its label, or those of its
+  // network or station when it names them
+  const index = new Map();
+  const put = (key, id) => (index.has(key) ? index.get(key).push(id) : index.set(key, [id]));
+  for (const id of streams) {
+    const label = labelOf(id).toUpperCase();
+    const [net, sta] = baseId(id).toUpperCase().split("_");
+    put(`${label}:`, id);
+    put(`${label}:${net}`, id);
+    put(`${label}:${net}_${sta}`, id);
+  }
+  const plain = (g) => !/[*?[]/.test(g);
+  const allowed = (globs, label) => {
+    const [net, sta] = globs;
+    const scope = !plain(net) ? "" : !plain(sta) ? net : `${net}_${sta}`;
+    const re = streamPattern(globs.join("_") + (label && `:${label}`));
+    return (index.get(`${label}:${scope}`.toUpperCase()) || []).every((id) => picked.has(id) || selected.has(id) || !re.test(id));
+  };
+  const grouped = (entries, keyOf) => {
+    const groups = new Map();
+    for (const e of entries) {
+      const key = keyOf(e);
+      if (groups.has(key)) groups.get(key).push(e);
+      else groups.set(key, [e]);
+    }
+    return [...groups.values()];
+  };
+
+  for (const [label, list] of byLabel) {
+    let entries = list;
+    // subsource, source, band, location, station, network: entries alike but
+    // for one code become one, under a wildcard or a [set]
+    for (let f = 5; f >= 0; f--) {
+      entries = grouped(entries, (e) => e.with(f, "").join("_")).flatMap((group) => {
+        if (group.length < 2) return group;
+        const codes = group.map((e) => e[f]).sort();
+        const single = codes.every((c) => /^[A-Z0-9]$/i.test(c));
+        const tries = [f > 2 && single ? "?" : "*"];
+        if (single) tries.push(`[${codes.join("")}]`);
+        for (const glob of tries) {
+          const e = group[0].with(f, glob);
+          if (allowed(e, label)) return [e];
+        }
+        return group;
+      });
+    }
+    // several entries for all of a location, station or network, or for
+    // every stream, become one
+    for (const n of [3, 2, 1, 0]) {
+      entries = grouped(entries, (e) => e.slice(0, n).join("_")).flatMap((group) => {
+        const head = group[0].slice(0, n);
+        if (group.length < 2 || !head.every(plain)) return group;
+        const e = [...head, ...["*", "*", "*", "*"].slice(n)]; // as codesPattern has them
+        return allowed(e, label) ? [e] : group;
+      });
+    }
+    for (const e of entries) out.push(e.join("_") + (label && `:${label}`));
+  }
+  return out.sort();
+}
+
 /// Split "NET_STA_LOC_B_S_SS" into station "NET_STA" and the rest
 export function splitId(id) {
   const parts = baseId(id).split("_");
