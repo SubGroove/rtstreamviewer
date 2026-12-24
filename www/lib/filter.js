@@ -68,14 +68,45 @@ export function parseFilter(text) {
   return null;
 }
 
-/// The short name of a filter (null: "None")
-export function filterLabel(spec) {
-  if (!spec) return "None";
-  const preset = FILTERS.find((f) => f.id === spec.id);
-  if (preset) return preset.label;
-  if (spec.kind === "hp") return `HP ${spec.lo} Hz`;
-  if (spec.kind === "lp") return `LP ${spec.hi} Hz`;
-  return `BP ${spec.lo}–${spec.hi} Hz`;
+/// A filter from the range it passes, lo to hi in Hz, null for no limit on
+/// that side; null (none) with neither
+export function rangeFilter(lo, hi) {
+  if (lo === null && hi === null) return null;
+  return parseFilter(hi === null ? `hp${lo}` : lo === null ? `lp${hi}` : `bp${lo}-${hi}`);
+}
+
+const STEPS = [10, 12, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90]; // of a decade, in tenths
+const SCALE_BOTTOM = 0.01; // Hz
+
+/// The frequencies a slider offers as corners when the highest sample rate
+/// is `rate`: round ones, about evenly spaced in log, from 0.01 Hz (from two
+/// decades below the Nyquist frequency when that is lower) to the last that
+/// can apply at the rate
+export function filterStops(rate) {
+  const top = MAX_CORNER * Math.max(rate, 1e-3);
+  const bottom = Math.min(SCALE_BOTTOM, Math.max(rate, 1e-3) / 200);
+  const stops = [];
+  for (let e = Math.floor(Math.log10(bottom)) - 2; ; e++) {
+    for (const m of STEPS) {
+      const f = Number(`${m}e${e}`); // parsed, so exactly the decimal
+      if (f >= top) return stops;
+      if (f >= bottom) stops.push(f);
+    }
+  }
+}
+
+/// Where a filter's corners are on a slider of these stops: [min, max], 1 to
+/// stops.length for a stop (the nearest to a corner that is not one), 0 for
+/// no low corner and stops.length + 1 for no high one
+export function stopsOf(spec, stops) {
+  const nearest = (f) => {
+    let best = 0;
+    for (let i = 1; i < stops.length; i++) {
+      if (Math.abs(Math.log(stops[i] / f)) < Math.abs(Math.log(stops[best] / f))) best = i;
+    }
+    return best + 1;
+  };
+  return [spec?.lo ? nearest(spec.lo) : 0, spec?.hi ? nearest(spec.hi) : stops.length + 1];
 }
 
 /// A filter's description, for a tooltip

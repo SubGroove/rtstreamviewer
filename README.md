@@ -18,8 +18,7 @@ internet access.
 
 - A SeedLink server that accepts WebSocket connections, usually at the path
   `/seedlink`. [ringserver](https://github.com/EarthScope/ringserver) and
-  ringserver-nt both do; EarthScope's public server is
-  `wss://rtserve.earthscope.org/seedlink`. Browsers can't open plain TCP
+  [ringserver-nt](https://github.com/SubGroove/ringserver-nt) both do. Browsers can't open plain TCP
   connections, so a server reachable only as `seedlink://host:18000` can't be used.
 - A web server to serve the page. Any static file server works.
 - A current browser.
@@ -49,9 +48,9 @@ server without being told where it is (`ws://` or `wss://` plus the page's host 
 `/seedlink`), and uses that host's fdsnws-station service, if any, for channel details.
 
 - **ringserver**: copy `www/` into its `web_root`, for example
-  `cp -r rtstreamviewer/www /var/www/ringserver/rtstreamviewer` with
+  `cp -r rtstreamviewer/www /var/www/ringserver/streamviewer` with
   `web_root = "/var/www/ringserver"`,
-  and open `http://host:port/rtstreamviewer/`.
+  and open `http://host:port/streamviewer/`.
 - **ringserver-nt** has a copy of the page built in; turn it on with
   `stream_viewer = true` in its `[http]` section. See its documentation for serving
   `www/` in place of the built-in copy and for setting defaults in its
@@ -65,17 +64,6 @@ can also be run by hand from the Actions tab).
 The copy gets a `defaults.toml` that views EarthScope's server
 (`wss://rtserve.earthscope.org/seedlink`) with its station service. In a fork, set
 the repository's **Settings → Pages → Source** to **GitHub Actions** once first.
-
-### Zenodo
-
-The repository is turned on in [Zenodo](https://zenodo.org/)'s GitHub integration:
-publishing a release on GitHub archives its source there as a new version of the same
-record, with a DOI of its own; the badge at the top of this file links to the latest.
-The record's metadata comes from `CITATION.cff`, which GitHub also shows as **Cite this
-repository**; Zenodo adds the version (the release's tag) and date. Records can't be
-deleted, so make sure `AGENT_VERSION` in `www/viewer.js` matches the tag before
-publishing a release. `CITATION.cff` gives the DOI of all versions,
-[10.5281/zenodo.25175394](https://doi.org/10.5281/zenodo.25175394).
 
 ### Viewing other servers
 
@@ -221,6 +209,12 @@ make a site palette the default without listing it first, set `colors` in
   rate (0.45 of it or above) is left out; a trace that can't be filtered at all is
   shown as recorded, marked **unfiltered** after its name. Spectrograms are always of
   the data as recorded. The readout notes "(filtered)".
+  The slider above the list sets any other range, by the lowest and highest frequency
+  passed, written below it on either side of the list; a preset moves its handles, and any
+  other range shows in the list as **Custom**. It goes from 0.01 Hz up to the highest Nyquist
+  frequency of the streams viewed, and a handle at its end of the slider sets no limit on
+  that side, making a high-pass or a low-pass. The traces follow as a handle is dragged;
+  the arrow keys move a handle, too.
 - Any number of streams can be viewed. Only the traces on screen are drawn, but each
   stream's data is held in memory (roughly 0.5 MB per stream), so the count of selected
   streams (at the panel's foot) turns amber above 500. Servers that accept pipelined commands (ringserver-nt)
@@ -235,7 +229,7 @@ make a site palette the default without listing it first, set `colors` in
   view, with the time and value under the pointer (on a touch screen, under a tap).
   **◀** and **▶** step by the length shown. What the traces hold is shown at once; the rest
   is asked of the server ("Loading…"). The panel opens with the view's filter; its own
-  **Filter** changes what it shows at once, while it stays open, without changing the
+  **Filter** and slider change what it shows at once, while it stays open, without changing the
   view. **Spectrogram** adds a spectrogram below the waveform, on the same time axis, and
   stays on for the next closer look until the page is reloaded. Esc, **✕** or a press
   elsewhere closes it. [Helicorders](#helicorders) open the same panel.
@@ -314,9 +308,10 @@ left and UTC on the right. Each line is demeaned and all share one scale, set so
 typical line fills its spacing; a large event is clipped two lines either side.
 
 - **Span** (1 to 24 hours, 24 by default), **Lines** (5 minutes to an hour, 30
-  minutes by default) and **Filter** (the same choices as the traces') apply to every
+  minutes by default) and **Filter** (the same choices and slider as the traces') apply to every
   helicorder. A helicorder keeps no samples, so it is filtered as its data arrives, and a
-  new filter loads it again, its history included; **−** and **+** change the gain, and
+  new filter loads it again, its history included (with the slider, just after a handle is
+  released); **−** and **+** change the gain, and
   **Auto** returns to the automatic scale. Hovering shows the local and UTC time
   under the pointer.
 - When it is opened it shows at once the history the traces hold (1.5 Time ranges),
@@ -491,6 +486,17 @@ To regenerate the travel-time tables (needs [ObsPy](https://www.obspy.org/)):
 ```sh
 python3 tools/make-traveltimes.py
 ```
+
+### Zenodo
+
+The repository is turned on in [Zenodo](https://zenodo.org/)'s GitHub integration:
+publishing a release on GitHub archives its source there as a new version of the same
+record, with a DOI of its own; the badge at the top of this file links to the latest.
+The record's metadata comes from `CITATION.cff`, which GitHub also shows as **Cite this
+repository**; Zenodo adds the version (the release's tag) and date. Records can't be
+deleted, so make sure `AGENT_VERSION` in `www/viewer.js` matches the tag before
+publishing a release. `CITATION.cff` gives the DOI of all versions,
+[10.5281/zenodo.25175394](https://doi.org/10.5281/zenodo.25175394).
 
 ## License
 

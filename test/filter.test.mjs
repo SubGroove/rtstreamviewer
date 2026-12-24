@@ -2,7 +2,7 @@
 // helicorders and snippets
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FILTERS, FilterRun, design, filterApplies, filterLabel, parseFilter } from "../www/lib/filter.js";
+import { FILTERS, FilterRun, design, filterApplies, filterStops, parseFilter, rangeFilter, stopsOf } from "../www/lib/filter.js";
 import { TraceData } from "../www/lib/trace.js";
 import { HeliData, SnippetData } from "../www/lib/helicorder.js";
 
@@ -37,9 +37,43 @@ test("filter ids parse, canonically; others are none", () => {
   assert.deepEqual(parseFilter("BP0.50-2.0"), { id: "bp0.5-2", kind: "bp", lo: 0.5, hi: 2 });
   assert.deepEqual(parseFilter("lp5"), { id: "lp5", kind: "lp", lo: null, hi: 5 });
   for (const bad of ["", null, "none", "bp2-1", "hp0", "hp-1", "bp1", "x1", "hp1hz"]) assert.equal(parseFilter(bad), null);
-  assert.equal(filterLabel(parseFilter("bp1-10")), "BP 1–10 Hz");
-  assert.equal(filterLabel(parseFilter("bp3-7")), "BP 3–7 Hz");
-  assert.equal(filterLabel(null), "None");
+});
+
+test("a filter from the range it passes", () => {
+  assert.equal(rangeFilter(null, null), null);
+  assert.equal(rangeFilter(1, null).id, "hp1");
+  assert.equal(rangeFilter(null, 0.1).id, "lp0.1");
+  assert.equal(rangeFilter(0.02, 0.1).id, "bp0.02-0.1");
+});
+
+test("slider stops: round, rising, all of use at the rate", () => {
+  for (const rate of [0.001, 0.1, 1, 20, 40, 100, 200, 1000]) {
+    const stops = filterStops(rate);
+    assert.ok(stops.length > 12, `${rate}`);
+    assert.ok(stops.at(-1) < 0.45 * rate && stops.at(-1) > 0.3 * rate, `${rate}`);
+    assert.ok(stops.every((f, i) => i === 0 || f > stops[i - 1]));
+    for (const f of stops) assert.equal(parseFilter(`hp${f}`)?.lo, f);
+  }
+  const stops = filterStops(100);
+  assert.equal(stops[0], 0.01);
+  assert.equal(stops.at(-1), 40);
+  for (const f of FILTERS.slice(1).map((f) => parseFilter(f.id))) {
+    for (const c of [f.lo, f.hi]) assert.ok(c === null || stops.includes(c), f.id);
+  }
+});
+
+test("slider positions: every range there and back; corners off the stops", () => {
+  const stops = filterStops(100);
+  const n = stops.length;
+  for (let a = 0; a <= n; a++) {
+    for (let b = a + 1; b <= n + 1; b++) {
+      const spec = rangeFilter(a ? stops[a - 1] : null, b <= n ? stops[b - 1] : null);
+      assert.deepEqual(stopsOf(spec, stops), [a, b]);
+    }
+  }
+  assert.deepEqual(stopsOf(parseFilter("bp3.3-7"), stops), [stops.indexOf(3) + 1, stops.indexOf(7) + 1]);
+  // outside the scale: at its first or last stop, not at "no limit"
+  assert.deepEqual(stopsOf(parseFilter("bp0.001-80"), stops), [1, n]);
 });
 
 test("Butterworth response: -3 dB at the corners, flat between, steep outside", () => {

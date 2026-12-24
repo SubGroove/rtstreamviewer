@@ -59,7 +59,7 @@ import { baseId, codesPattern, compactPatterns, discover, labelOf, splitId, stre
 import { Plot, colorList, formatLocalTime, formatTime, localLabel, zoneName } from "./lib/plot.js";
 import { SpectrogramTape } from "./lib/spectrogram.js";
 import { HeliData, Helicorder, Snippet, SnippetData, heliColumnMs, lineLayout } from "./lib/helicorder.js";
-import { FILTERS, filterLabel, filterTitle, parseFilter } from "./lib/filter.js";
+import { FILTERS, filterStops, filterTitle, parseFilter, rangeFilter, stopsOf } from "./lib/filter.js";
 import {
   distanceDeg,
   eventShown,
@@ -99,6 +99,7 @@ const HELI_SPAN_MS = [6e5, 6048e5];
 const HELI_LINE_MS = [6e4, 216e5];
 const HELI_LINES = 1000;
 const GAIN_STEP = Math.SQRT2;
+const HELI_FILTER_WAIT = 600; // ms after a filter's slider moves before the helicorders load again
 const EVENT_WS = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson";
 const EVENT_REFRESH = 60; // seconds, also the least allowed (index.html)
 const EVENT_REFRESH_MAX = 86400; // the most allowed (index.html): longer overflows a timer
@@ -481,14 +482,124 @@ function viewParams() {
 }
 
 /// Offer the filters in a select, `id` chosen; one from a link that is not
-/// a preset is added to the list
+/// a preset is added to the list, as Custom
 function fillFilters(select, id) {
   select.replaceChildren(...FILTERS.map((f) => Object.assign(new Option(f.label, f.id), { title: f.title })));
   const spec = parseFilter(id);
   if (spec && !FILTERS.some((f) => f.id === spec.id)) {
-    select.add(Object.assign(new Option(filterLabel(spec), spec.id), { title: filterTitle(spec) }));
+    select.add(Object.assign(new Option("Custom", spec.id), { title: filterTitle(spec) }));
   }
   select.value = spec?.id || "";
+}
+
+/// A filter's controls in `box` (.filterbox): a slider with a handle each for the
+/// lowest and the highest frequency passed, at its end for no limit, and below it
+/// the two frequencies and the list of presets.  `onInput(id)` is
+/// called as a handle moves, no more often than it has time for, and with
+/// every choice made; `onChange(id, slid)` when one is made: a handle released
+/// or stepped by a key (slid), or a filter picked from the list
+function filterControl(box, { onInput = () => {}, onChange = () => {} }) {
+  const select = box.querySelector("select");
+  const band = box.querySelector(".band");
+  let stops = filterStops(viewer.filterRate);
+  let spec = null;
+  let held = false; // a handle is held: a new scale waits
+  let timer = 0;
+  let cost = 0; // of the last onInput, ms
+  const handle = (name) => {
+    const el = document.createElement("input");
+    el.type = "range";
+    el.min = 0;
+    el.step = 1;
+    el.setAttribute("aria-label", name);
+    return el;
+  };
+  const lo = handle("Lowest frequency passed");
+  const hi = handle("Highest frequency passed");
+  band.replaceChildren(lo, hi);
+
+  const show = () => {
+    const end = stops.length + 1;
+    const [a, b] = stopsOf(spec, stops);
+    lo.max = hi.max = end;
+    lo.value = a;
+    hi.value = b;
+    band.style.setProperty("--lo", a / end);
+    band.style.setProperty("--hi", b / end);
+    box.querySelector(".min").textContent = spec?.lo ? `${spec.lo} Hz` : "No min";
+    box.querySelector(".max").textContent = spec?.hi ? `${spec.hi} Hz` : "No max";
+    for (const [el, f] of [[lo, spec?.lo], [hi, spec?.hi]]) {
+      const text = f ? `${f} Hz` : "no limit";
+      el.setAttribute("aria-valuetext", text);
+      el.title = `${el.getAttribute("aria-label")}: ${text}`;
+    }
+  };
+  const run = () => {
+    timer = 0;
+    const t = performance.now();
+    onInput(spec?.id || "");
+    cost = performance.now() - t;
+  };
+  const queue = () => {
+    timer ||= setTimeout(run, Math.max(16, 3 * cost));
+  };
+  const move = (el) => {
+    const [a, b] = stopsOf(spec, stops);
+    const v = Number(el.value);
+    let next = spec;
+    // a stop short of the other handle; the other corner stays exactly as it is
+    if (el === lo) {
+      const p = Math.min(v, b - 1);
+      if (p !== a && (p > a) === (v > a)) next = rangeFilter(p ? stops[p - 1] : null, spec?.hi ?? null);
+    } else {
+      const p = Math.max(v, a + 1);
+      if (p !== b && (p > b) === (v > b)) next = rangeFilter(spec?.lo ?? null, p <= stops.length ? stops[p - 1] : null);
+    }
+    if (next !== spec) {
+      spec = next;
+      fillFilters(select, spec?.id);
+      queue();
+    }
+    show();
+  };
+  const release = () => {
+    if (!held) return;
+    held = false;
+    stops = filterStops(viewer.filterRate);
+    show();
+  };
+  for (const el of [lo, hi]) {
+    el.onpointerdown = () => (held = true);
+    el.oninput = () => move(el);
+    el.onchange = () => {
+      release();
+      onChange(spec?.id || "", true);
+    };
+    // a handle let go where it was taken makes no change event
+    el.onpointerup = el.onpointercancel = el.onblur = () => setTimeout(release);
+  }
+  select.onchange = () => {
+    spec = parseFilter(select.value);
+    show();
+    queue();
+    onChange(spec?.id || "", false);
+  };
+  return {
+    /// Show a filter, without calling back
+    set(id) {
+      clearTimeout(timer);
+      timer = 0;
+      spec = parseFilter(id);
+      fillFilters(select, id);
+      show();
+    },
+    /// Take the scale from viewer.filterRate again; the filter stays as it is
+    rescale() {
+      if (held) return;
+      stops = filterStops(viewer.filterRate);
+      show();
+    },
+  };
 }
 
 /// Keep the view in this tab, for a reload
@@ -1783,6 +1894,7 @@ class Feed {
 
 class Viewer {
   constructor() {
+    this.filterRate = 100; // the highest sample rate viewed; until known, a common one
     this.feeds = new Map(); // source id -> Feed, while its streams are viewed
     this.plot = null;
     this.backfill = null; // a Backfill while history is loading
@@ -2715,9 +2827,15 @@ class Viewer {
     choose(line, state.heliLine);
     span.onchange = () => this.setHeliTimes(span.value, state.heliLine);
     line.onchange = () => this.setHeliTimes(state.heliSpan, line.value);
-    const filter = pane.querySelector(".helibar .filter");
-    fillFilters(filter, state.heliFilter);
-    filter.onchange = () => this.setHeliFilter(filter.value);
+    this.heliFilter = filterControl(pane.querySelector(".filterbox"), {
+      // each filter loads the helicorders again: wait for the slider to settle
+      onChange: (id, slid) => {
+        clearTimeout(this.heliFilterTimer);
+        if (slid) this.heliFilterTimer = setTimeout(() => this.setHeliFilter(id), HELI_FILTER_WAIT);
+        else this.setHeliFilter(id);
+      },
+    });
+    this.heliFilter.set(state.heliFilter);
     const gain = (g) => {
       const e = this.helis.get(state.tab);
       if (!e) return;
@@ -2770,9 +2888,9 @@ class Viewer {
     dialog.querySelector(".prev").onclick = () => step(-1);
     dialog.querySelector(".next").onclick = () => step(1);
     dialog.querySelector(".close").onclick = () => this.closeZoom();
-    const zoomFilter = dialog.querySelector(".filter");
-    fillFilters(zoomFilter, state.heliFilter);
-    zoomFilter.onchange = () => this.snippet.setFilter(parseFilter(zoomFilter.value));
+    this.zoomFilter = filterControl(dialog.querySelector(".filterbox"), {
+      onInput: (id) => this.snippet?.setFilter(parseFilter(id)),
+    });
     const spec = dialog.querySelector(".spec");
     spec.insertAdjacentHTML("afterbegin", SPECTRO_ICON);
     const showSpectro = () => {
@@ -2824,7 +2942,7 @@ class Viewer {
       // the filter of the view shown, each time it opens; changed here, it holds
       // while the popup stays open
       const filter = state.tab ? state.heliFilter : state.waveFilter;
-      fillFilters(dialog.querySelector(".filter"), filter);
+      this.zoomFilter.set(filter);
       this.snippet?.setFilter(parseFilter(filter));
       dialog.show();
     }
@@ -3012,8 +3130,11 @@ class Viewer {
 
   /// A new helicorder filter: every helicorder opened loads again with it
   setHeliFilter(id) {
-    state.heliFilter = parseFilter(id)?.id || "";
+    const filter = parseFilter(id)?.id || "";
+    if (filter === state.heliFilter) return;
+    state.heliFilter = filter;
     saveView();
+    if (!this.heli) return; // stopped meanwhile
     this.closeZoom();
     for (const [key, e] of this.helis) this.loadHeli(key, e);
     const e = this.helis.get(state.tab);
@@ -3021,11 +3142,22 @@ class Viewer {
     this.renderHeliBar();
   }
 
+  /// The filters' sliders go up to the highest Nyquist frequency of the
+  /// streams viewed, as far as their rates are known
+  syncFilterScale() {
+    let rate = 0;
+    for (const t of this.plot?.traces.values() || []) rate = Math.max(rate, t.data.rate || 0);
+    if (!rate || rate === this.filterRate) return;
+    this.filterRate = rate;
+    for (const f of [waveFilter, this.heliFilter, this.zoomFilter]) f?.rescale();
+  }
+
   showStats() {
     if (!this.running) {
       $("stats").textContent = "";
       return;
     }
+    this.syncFilterScale();
     this.tickBackfill();
     this.tickHeliHistory();
     const parts = [`${this.packets} packets`, `${(this.bytes / 1024).toFixed(0)} KiB`];
@@ -3144,6 +3276,7 @@ class Backfill {
 // ---------------------------------------------------------------- wiring
 
 const viewer = new Viewer();
+let waveFilter = null; // the traces' filterControl
 window.rtstreamviewer = viewer; // for debugging from the console
 
 /// The settings checkbox: checked when every trace has its spectrogram,
@@ -3475,7 +3608,14 @@ function init() {
     $("depth").add(opt);
   }
   $("height").value = state.height;
-  fillFilters($("wavefilter"), state.waveFilter);
+  waveFilter = filterControl($("wavefilter"), {
+    onInput: (id) => viewer.plot?.setFilter(parseFilter(id)),
+    onChange: (id) => {
+      state.waveFilter = id;
+      saveView();
+    },
+  });
+  waveFilter.set(state.waveFilter);
   $("demean").checked = state.demean;
   $("detrend").checked = state.detrend;
   $("smooth").checked = state.smooth;
@@ -3616,7 +3756,7 @@ function init() {
     }
     // [ shows or hides the panel and ] the settings, unless typing
     const t = ev.target;
-    const typing = t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName));
+    const typing = t instanceof HTMLElement && t.type !== "range" && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName));
     if (typing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.key === "[") setSide(!sideOpen());
     else if (ev.key === "]") setSettings(!$("settings").classList.contains("on"));
@@ -3748,11 +3888,6 @@ function init() {
     };
   };
   option("height", (el) => el.value);
-  $("wavefilter").onchange = () => {
-    state.waveFilter = $("wavefilter").value;
-    saveView();
-    viewer.plot?.setFilter(parseFilter(state.waveFilter));
-  };
   option("demean", (el) => el.checked);
   option("detrend", (el) => el.checked);
   option("smooth", (el) => el.checked);

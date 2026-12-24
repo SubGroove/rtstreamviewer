@@ -478,7 +478,21 @@ of samples says so.
 A **Filter** in the traces' bar, another in the helicorders' (`filter` and
 `helifilter`), and one in the closer look's popup choose from a few presets
 (`FILTERS` in `lib/filter.js`); a link or `defaults.toml` may name any
-`hpF`, `lpF` or `bpF1-F2`, added to the lists as an option of its own.
+`hpF`, `lpF` or `bpF1-F2`, added to the lists as an option of its own, **Custom**. A
+slider above each list sets any range, and the corners set are written under it, on
+either side of the list (`filterControl` in `viewer.js`).
+
+- **The slider** is two native range inputs, one over the other, so keys and
+  screen readers work as usual. Its positions are round frequencies
+  (`filterStops`), 12 to a decade, from 0.01 Hz to the last that can apply at the
+  highest sample rate viewed; the position past them is the Nyquist frequency,
+  no high corner. The rates are known only from the data, so until it comes 100
+  samples/s is assumed, and the scale is checked about once a second. A new scale moves the
+  handles, never the filter, and waits while a handle is held. A corner that is not a
+  stop (from a link, or above the scale) shows at the nearest one and keeps its value
+  while the other handle moves. Traces and popup are filtered as a handle moves,
+  spaced by the time the last filtering took; helicorders, which load again, shortly
+  after it is released.
 
 - **Design.** Causal 4th-order Butterworth: a live display can't look ahead,
   so zero-phase filtering is out. Each high-pass or low-pass is two biquads

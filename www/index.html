@@ -457,6 +457,48 @@
   }
   .viewbar label { display: flex; gap: 6px; align-items: center; }
   .viewbar .when { margin-left: auto; min-width: 0; font-variant-numeric: tabular-nums; }
+  /* a filter: its slider, and under it the range set, around the presets; the
+     widths are fixed, so nothing moves in a drag */
+  .filterbox { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .filterbox > div { width: 270px; min-width: 0; }
+  .filterbox .under { display: flex; gap: 4px; align-items: center; justify-content: space-between; }
+  .filterbox .min, .filterbox .max {
+    flex: 1; white-space: nowrap; font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums;
+  }
+  .filterbox .max { text-align: right; }
+  .filterbox select { flex: none; width: 138px; padding: 1px 4px; font-size: 12px; }
+  /* the range a filter passes: two range inputs, one over the other, of which
+     only the handles take the pointer; viewer.js filterControl() fills it and
+     sets --lo and --hi, the handles' places from 0 to 1 */
+  .band { --thumb: 14px; position: relative; height: 20px; }
+  .band::before, .band::after {
+    content: ""; position: absolute; top: calc(50% - 2px); height: 4px; border-radius: 2px;
+  }
+  .band::before { left: 0; right: 0; background: var(--line); }
+  .band::after {
+    left: calc(var(--thumb) / 2 + var(--lo) * (100% - var(--thumb)));
+    width: calc((var(--hi) - var(--lo)) * (100% - var(--thumb))); background: var(--accent);
+  }
+  .band input {
+    position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0;
+    appearance: none; background: none; pointer-events: none; outline: none; touch-action: none;
+  }
+  /* where the handles overlap, each keeps its own side, so both can be taken */
+  .band { --mid: calc(var(--thumb) / 2 + (var(--lo) + var(--hi)) / 2 * (100% - var(--thumb))); }
+  .band input:first-child { clip-path: inset(-6px calc(100% - var(--mid)) -6px -6px); }
+  .band input:last-child { clip-path: inset(-6px -6px -6px var(--mid)); }
+  .band input::-webkit-slider-runnable-track { background: none; }
+  .band input::-moz-range-track { background: none; }
+  .band input::-webkit-slider-thumb {
+    appearance: none; box-sizing: border-box; width: var(--thumb); height: var(--thumb); pointer-events: auto; cursor: ew-resize;
+    border: 2px solid var(--accent); border-radius: 50%; background: var(--field); touch-action: none;
+  }
+  .band input::-moz-range-thumb {
+    box-sizing: border-box; width: var(--thumb); height: var(--thumb); pointer-events: auto; cursor: ew-resize;
+    border: 2px solid var(--accent); border-radius: 50%; background: var(--field); touch-action: none;
+  }
+  .band input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .band input:focus-visible::-moz-range-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
   #source { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* a helicorder: lib/helicorder.js draws in .helibox; viewer.js sets the height */
   #heli { display: flex; flex-direction: column; min-height: 240px; }
@@ -639,6 +681,8 @@
   @media (pointer: coarse) {
     :root { --row-h: 36px; }
     button { min-height: 36px; }
+    .band { --thumb: 26px; height: 32px; }
+    .filterbox > div { width: 290px; }
     .sta .twisty { min-height: 0; width: 28px; align-self: stretch; }
     .trace .tools button { min-height: 0; line-height: 21px; }
     #settings input[type=checkbox], aside input[type=checkbox] {
@@ -648,6 +692,7 @@
     button.icon { width: 36px; height: 36px; }
     #sidehandle { width: 24px; min-height: 64px; }
     input[type=text], input[type=password], input[type=number], select, #builder input { font-size: 16px; }
+    .filterbox select { width: 166px; min-height: 32px; font-size: 16px; }
   }
   @media (hover: none) {
     .trace .tools button { opacity: 1; }
@@ -895,7 +940,11 @@
           (local and regional earthquakes). The recorded samples are kept, so a change
           applies at once to all the data shown, and <b>None</b> shows them as recorded
           again. A trace whose sample rate is too low for the filter is shown as
-          recorded and marked <b>unfiltered</b>.</li>
+          recorded and marked <b>unfiltered</b>.
+          The slider above the list sets any other range: its handles are the lowest and
+          highest frequency passed, written below it, up to the highest Nyquist frequency of
+          the streams viewed. A handle at its end of the slider sets no limit on that side. The arrow
+          keys move a handle, too.</li>
         <li><b>Spectrograms</b> adds a spectrogram strip under every trace (see
           <a href="#help-spectro">Spectrograms</a>).</li>
         <li><b>Pause scrolling</b> holds the view while data keeps arriving. While it is
@@ -906,7 +955,7 @@
           that time at full resolution, or drag along it to choose up to an hour. The
           selection is shaded and opens in a panel, showing the time and value under the
           pointer. <b>◀</b> and <b>▶</b> step by the length shown. The panel opens with the
-          view's filter, and its own <b>Filter</b> changes only what it shows.
+          view's filter, and its own <b>Filter</b> and slider change only what it shows.
           <b>Spectrogram</b> adds a spectrogram below the waveform, always of the recorded
           data. Esc, <b>✕</b> or a press elsewhere closes it.</li>
       </ul>
@@ -942,8 +991,9 @@
       <ul>
         <li><b>Span</b> (1 to 24 hours) is how much time it shows, and <b>Lines</b>
           (5 minutes to an hour) the time each line covers.</li>
-        <li><b>Filter</b> offers the same choices as the traces'. Because a helicorder
-          filters its data as it loads, a new filter loads the helicorder again.</li>
+        <li><b>Filter</b> and its slider offer the same choices as the traces'. Because a
+          helicorder filters its data as it loads, a new filter loads the helicorder again,
+          just after a slider handle is released.</li>
         <li><b>−</b> and <b>+</b> change the gain; <b>Auto</b> scales the typical line to
           fit its spacing.</li>
         <li><b>A closer look:</b> click a line to see two minutes around that time at full
@@ -1210,9 +1260,17 @@
           <option value="xl">XL</option>
         </select>
       </label>
-      <label title="Filter the traces (causal 4th-order Butterworth); spectrograms stay unfiltered">Filter
-        <select id="wavefilter"></select>
-      </label>
+      <div id="wavefilter" class="filterbox" role="group" aria-label="Filter" title="Filter the traces (causal 4th-order Butterworth); spectrograms stay unfiltered">
+        <span>Filter</span>
+        <div>
+          <div class="band"></div>
+          <div class="under">
+            <span class="min" aria-hidden="true"></span>
+            <select class="filter" aria-label="Filter presets"></select>
+            <span class="max" aria-hidden="true"></span>
+          </div>
+        </div>
+      </div>
       <label title="Show a spectrogram under every trace; the spectrogram button on a trace toggles its own">
         <input id="spectro" type="checkbox"> Spectrograms</label>
       <button id="pause" aria-pressed="false"
@@ -1248,9 +1306,17 @@
           <option value="PT1H">1 hour</option>
         </select>
       </label>
-      <label title="Filter the helicorders as their data loads (causal 4th-order Butterworth); a change loads them again">Filter
-        <select class="filter"></select>
-      </label>
+      <div class="filterbox" role="group" aria-label="Filter" title="Filter the helicorders as their data loads (causal 4th-order Butterworth); a change loads them again">
+        <span>Filter</span>
+        <div>
+          <div class="band"></div>
+          <div class="under">
+            <span class="min" aria-hidden="true"></span>
+            <select class="filter" aria-label="Filter presets"></select>
+            <span class="max" aria-hidden="true"></span>
+          </div>
+        </div>
+      </div>
       <span class="gain" title="Amplitude: Auto scales the typical line to fit its spacing">
         <button class="down" aria-label="Lower gain">−</button>
         <span class="gainval"></span>
@@ -1274,9 +1340,17 @@
         <button class="next" title="The same length of time just after" aria-label="Later">▶</button>
       </span>
       <span class="title"></span>
-      <label title="Filter the samples shown (causal 4th-order Butterworth); starts as the view's">Filter
-        <select class="filter"></select>
-      </label>
+      <div class="filterbox" role="group" aria-label="Filter" title="Filter the samples shown (causal 4th-order Butterworth); starts as the view's">
+        <span>Filter</span>
+        <div>
+          <div class="band"></div>
+          <div class="under">
+            <span class="min" aria-hidden="true"></span>
+            <select class="filter" aria-label="Filter presets"></select>
+            <span class="max" aria-hidden="true"></span>
+          </div>
+        </div>
+      </div>
       <button class="spec" aria-pressed="false" title="Show a spectrogram below the waveform, of the data as recorded (unfiltered)">Spectrogram</button>
       <button class="close icon" title="Close (Esc)" aria-label="Close">✕</button>
     </div>

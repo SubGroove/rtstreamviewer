@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   will add to the selection, and how many streams each matches.
 - **Stream list**, in the settings (`openstations` in a link or `defaults.toml`): a list of
   fewer stations than this, 5 by default, shows their channels from the start.
+- A slider above each **Filter** list sets any range of frequencies, up to the highest
+  Nyquist frequency of the streams viewed, with the range set written below it. The presets are still there and move its handles.
 
 ### Changed
 
