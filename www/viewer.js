@@ -3011,7 +3011,7 @@ class Viewer {
     const z = this.zoom;
     const dialog = this.zoomDialog;
     if (!z || !dialog) return;
-    dialog.querySelector(".range").textContent = `${rangeText(z.t0, z.t1)} · ${spanText(z.t1 - z.t0)}`;
+    dialog.querySelector(".range").textContent = `${spanText(z.t1 - z.t0)} window`;
     dialog.querySelector(".title").textContent = traceTitle(z.key);
     dialog.querySelector(".next").disabled = z.t1 >= Date.now();
     const status = dialog.querySelector(".status");
