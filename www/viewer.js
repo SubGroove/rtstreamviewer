@@ -56,7 +56,7 @@
 // Copyright 2026 Chad Trabant
 
 import { baseId, codesPattern, compactPatterns, discover, labelOf, splitId, streamPattern } from "./lib/seedlink.js";
-import { Plot, colorList, formatLocalTime, formatTime, localLabel, zoneName } from "./lib/plot.js";
+import { Plot, colorList, formatLocalTime, formatTime, zoneName } from "./lib/plot.js";
 import { SpectrogramTape } from "./lib/spectrogram.js";
 import { HeliData, Helicorder, Snippet, SnippetData, heliColumnMs, lineLayout } from "./lib/helicorder.js";
 import { FILTERS, filterStops, filterTitle, parseFilter, rangeFilter, stopsOf } from "./lib/filter.js";
@@ -1750,6 +1750,24 @@ function rangeText(t0, t1) {
   return `${a} – ${b.slice(0, 10) === a.slice(0, 10) ? b.slice(11) : b}${zone ? ` ${zone}` : ""}`;
 }
 
+/// A time under the pointer, local with its zone and UTC: to the second, or as
+/// `length` characters
+function timeText(ms, length = 19) {
+  return `${formatLocalTime(ms).slice(0, length)} ${zoneName(ms) || "Local"} · ${formatTime(ms).slice(0, length)} UTC`;
+}
+
+/// A readout's text, breaking only after a "·" where it needs two lines
+function readoutText(text) {
+  return text.replaceAll(" ", "\u00a0").replaceAll("·\u00a0", "· ");
+}
+
+/// The range being selected and its length, or one time when both ends read
+/// the same
+function rangeLabel(t0, t1) {
+  if (formatTime(t0).slice(0, 19) === formatTime(t1).slice(0, 19)) return timeText(t0);
+  return `${rangeText(t0, t1)} · ${spanText(t1 - t0)}`;
+}
+
 /// A duration as "45 s", "2 min" or "3 min 20 s"
 function spanText(ms) {
   const s = Math.round(ms / 1000);
@@ -2028,7 +2046,7 @@ class Viewer {
       filter: parseFilter(state.waveFilter),
       onLiveChange: (live) => this.liveChanged(live),
       onSelect: (key, t0, t1) => this.openZoom(key, t0, t1),
-      rangeLabel: (t0, t1) => `${rangeText(t0, t1)} · ${spanText(t1 - t0)}`,
+      rangeLabel,
     });
     this.traces.clear();
     this.syncAnimation();
@@ -2846,17 +2864,13 @@ class Viewer {
     pane.querySelector(".down").onclick = () => gain((g) => g / GAIN_STEP);
     pane.querySelector(".up").onclick = () => gain((g) => g * GAIN_STEP);
     pane.querySelector(".auto").onclick = () => gain(() => 1);
-    const when = pane.querySelector(".when");
+    const readout = pane.querySelector(".helifoot .readout");
     const heliTip = pane.querySelector(".helibox .marktip");
     this.heli = new Helicorder(pane.querySelector(".helibox"), {
       spanMs: this.heliSpanMs,
       lineMs: this.heliLineMs,
       onHover: (ms, range, at) => {
-        when.textContent = range
-          ? `${rangeText(range[0], range[1])} · ${spanText(range[1] - range[0])}`
-          : ms === null
-            ? ""
-            : `${formatLocalTime(ms).slice(0, 19)} ${localLabel(ms)} · ${formatTime(ms).slice(0, 19)} UTC`;
+        readout.textContent = readoutText(range ? rangeLabel(...range) : ms === null ? "" : timeText(ms));
         showMarkTip(heliTip, at);
       },
       onSelect: (t0, t1) => this.openZoom(state.tab, t0, t1),
@@ -2874,10 +2888,11 @@ class Viewer {
     const zoomTip = dialog.querySelector(".marktip");
     this.snippet = new Snippet(dialog.querySelector(".zoombox"), {
       onHover: (h) => {
-        readout.textContent = !h
+        const text = !h
           ? ""
-          : `${formatLocalTime(h.t)} · ${formatTime(h.t)} UTC` +
+          : timeText(h.t, 23) +
             (h.value === null ? "" : ` · ${Number.isInteger(h.value) ? h.value : h.value.toPrecision(6)}`);
+        readout.textContent = readoutText(text);
         showMarkTip(zoomTip, h);
       },
     });

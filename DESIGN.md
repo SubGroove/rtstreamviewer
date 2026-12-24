@@ -637,6 +637,12 @@ length (`lineLayout`), the newest at the bottom.
   touch held for the readout selects nothing, and while live
   `touch-action: pan-y` leaves vertical swipes to the page (`pointercancel`
   gives up the selection).
+- **Readouts.** The time under the pointer (and in the popup the value, on a
+  helicorder the range dragged) shows at the right of a line under the plot, the
+  same for both (`.helifoot`, `.zoomfoot`). The line, two on narrow screens, is
+  there with or without a time: in the helicorder's bar the text could wrap the
+  bar, resizing the plot as the pointer came and went. A range whose ends read the
+  same, to the second, is shown as one time (`rangeLabel`, the traces' too).
 - **Phase arrivals.** The helicorder shown and the popup take the same marks
   as the stream's trace (`phaseMarks`, one list per stream from the events and
   station coordinates held), set again whenever those change. The helicorder

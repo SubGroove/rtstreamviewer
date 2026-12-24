@@ -35,8 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - While scrolling is paused, panning the traces takes Shift and a drag, or two fingers on
   a touch screen; a plain drag now selects time for a closer look.
 - Hovering over a phase arrival mark names its earthquake in a pop-up at the pointer:
-  on the traces also with **Readout** off, and on a helicorder and in its closer look in
-  place of the text in the bar above or the line below.
+  on the traces also with **Readout** off, and on a helicorder and in the closer look.
+- The time under the pointer on a helicorder shows below the plot, as in the closer look,
+  so hovering no longer resizes the helicorder. The closer look's local time has its time
+  zone. While dragging, a range is shown only when its ends differ to the second.
 
 ## [0.3.0] - 2026-12-14
 

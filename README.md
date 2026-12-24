@@ -313,7 +313,7 @@ typical line fills its spacing; a large event is clipped two lines either side.
   new filter loads it again, its history included (with the slider, just after a handle is
   released); **−** and **+** change the gain, and
   **Auto** returns to the automatic scale. Hovering shows the local and UTC time
-  under the pointer.
+  under the pointer, below the plot at the right.
 - When it is opened it shows at once the history the traces hold (1.5 Time ranges),
   and asks the server for the rest of its span for that stream alone ("Loading
   history…"), as far back as the server's buffer reaches. It takes the same records as
