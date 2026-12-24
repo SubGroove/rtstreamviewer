@@ -15,9 +15,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Spectrogram**, in the closer look, shows a spectrogram below the waveform.
 - The settings show how long ago the earthquakes for **Phase arrivals** were last
   received, with a **Refresh** button to ask for them again now.
+- **Will add**, under a server's stream list, shows the IDs and patterns that **Add**
+  will add to the selection, and how many streams each matches.
+- **Stream list**, in the settings (`openstations` in a link or `defaults.toml`): a list of
+  fewer stations than this, 5 by default, shows their channels from the start.
 
 ### Changed
 
+- Streams are picked by ticking them in the list: single streams, stations or all those
+  listed, over several searches if need be. The **Net**, **Sta**, **Loc** and **Chan** boxes
+  now only narrow the list, and clicking a station or stream no longer fills them. With
+  nothing ticked, **Add** still adds everything the boxes match.
+- Streams ticked are added as wildcard patterns, such as `IU_ANMO_00_B_H_?`, where a pattern
+  matches no other streams on the server's list, except those already selected.
+- Narrowing the stream list no longer opens every station listed, only when they are fewer
+  than the **Stream list** setting.
 - While scrolling is paused, panning the traces takes Shift and a drag, or two fingers on
   a touch screen; a plain drag now selects time for a closer look.
 - Hovering over a phase arrival mark names its earthquake in a pop-up at the pointer:
