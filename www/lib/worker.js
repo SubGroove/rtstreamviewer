@@ -137,18 +137,17 @@ function watchFills() {
   }, 5000);
 }
 
+/// A session for one label's streams on the server a message names; `more`:
+/// its callbacks, and endMs for a time window
+function newSession(m, label, ids, more) {
+  const { url, version, pipeline, auth, agent } = m;
+  return new SeedLinkSession({ url, version, pipeline, ids, label, auth, agent, mseed, ...more });
+}
+
 /// The earlier data of streams added to the live ones: a time window, its
 /// records posted as live data (the page skips what it already holds)
 function startFill(m, label, ids, startMs, endMs) {
-  const session = new SeedLinkSession({
-    url: m.url,
-    version: m.version,
-    pipeline: m.pipeline,
-    ids,
-    label,
-    auth: m.auth,
-    agent: m.agent,
-    mseed,
+  const session = newSession(m, label, ids, {
     endMs,
     onRecord: (rec, size) => {
       if (fills.has(session)) fills.set(session, Date.now());
@@ -166,15 +165,7 @@ function startFill(m, label, ids, startMs, endMs) {
 /// A live connection for one label's streams, from startMs; lookbackMs as for
 /// SeedLinkSession.start
 function startLive(m, label, ids, lookbackMs) {
-  const session = new SeedLinkSession({
-    url: m.url,
-    version: m.version,
-    pipeline: m.pipeline,
-    ids,
-    label,
-    auth: m.auth,
-    agent: m.agent,
-    mseed,
+  const session = newSession(m, label, ids, {
     onRecord: (rec, size) => queue(rec, label, size),
     onStatus: ({ connected, detail }) => postMessage({ type: "status", label, connected, detail }),
     onError: (text) => postMessage({ type: "error", text }),
@@ -212,15 +203,7 @@ self.onmessage = ({ data: m }) => {
   }
   if (m.type === "history") {
     stopHistory(m.id);
-    const session = new SeedLinkSession({
-      url: m.url,
-      version: m.version,
-      pipeline: m.pipeline,
-      ids: m.ids,
-      label: m.label,
-      auth: m.auth,
-      agent: m.agent,
-      mseed,
+    const session = newSession(m, m.label, m.ids, {
       endMs: m.endMs,
       onRecord: (rec, size) => queue(rec, m.label, size, m.id),
       onStatus: () => {},

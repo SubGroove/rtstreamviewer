@@ -137,6 +137,12 @@ const $ = (id) => document.getElementById(id);
 /// A CSS property of an element in px (0 when unset)
 const cssPx = (el, name) => parseFloat(getComputedStyle(el).getPropertyValue(name)) || 0;
 
+/// "1 stream", "2,000 streams"
+const plural = (n, what) => `${n.toLocaleString()} ${what}${n === 1 ? "" : "s"}`;
+
+/// The on/off options of the traces, each a checkbox by its name
+const TRACE_FLAGS = ["demean", "detrend", "smooth", "delay", "readout", "individual"];
+
 /// The fixed Plot heights, each a --trace-<size> in index.html
 const HEIGHTS = ["s", "m", "l", "xl"];
 
@@ -459,7 +465,7 @@ function viewParams() {
   put("onecolor", onOff(state.oneColor), onOff(base.oneColor));
   put("openstations", String(state.openStations), String(base.openStations));
   put("height", state.height, base.height);
-  for (const name of ["demean", "detrend", "smooth", "delay", "readout", "individual", "phases"]) {
+  for (const name of [...TRACE_FLAGS, "phases"]) {
     put(name, onOff(state[name]), onOff(base[name]));
   }
   put(
@@ -493,13 +499,16 @@ function fillFilters(select, id) {
   select.value = spec?.id || "";
 }
 
-/// A filter's controls in `box` (.filterbox): a slider with a handle each for the
+/// Make a filter's controls in `box` (.filterbox): a slider with a handle each for the
 /// lowest and the highest frequency passed, at its end for no limit, and below it
 /// the two frequencies and the list of presets.  `onInput(id)` is
 /// called as a handle moves, no more often than it has time for, and with
 /// every choice made; `onChange(id, slid)` when one is made: a handle released
 /// or stepped by a key (slid), or a filter picked from the list
 function filterControl(box, { onInput = () => {}, onChange = () => {} }) {
+  box.innerHTML =
+    '<span>Filter</span><div><div class="band"></div><div class="under"><span class="min" aria-hidden="true"></span>' +
+    '<select aria-label="Filter presets"></select><span class="max" aria-hidden="true"></span></div></div>';
   const select = box.querySelector("select");
   const band = box.querySelector(".band");
   let stops = filterStops(viewer.filterRate);
@@ -833,7 +842,7 @@ function renderSelection() {
             : e
           : none
             ? `${e} matches no streams on this server`
-            : `${e} matches ${ids.length.toLocaleString()} stream${ids.length === 1 ? "" : "s"}`;
+            : `${e} matches ${plural(ids.length, "stream")}`;
       const text = document.createElement("span");
       text.className = "id";
       text.textContent = e;
@@ -908,7 +917,6 @@ function renderPending() {
   const src = openSource();
   if (!src) return;
   const { entries, fresh } = pendingAdd(src);
-  const plural = (n) => `${n.toLocaleString()} stream${n === 1 ? "" : "s"}`;
   const rows = entries.slice(0, PREVIEW_ROWS).map((e) => {
     const row = document.createElement("div");
     row.className = "entry";
@@ -924,7 +932,7 @@ function renderPending() {
       const count = e.ids.length;
       if (!count) said.push(isPattern(e.text) ? "no streams match" : "not in the server's list: requested anyway");
       else {
-        said.push(plural(count));
+        said.push(plural(count, "stream"));
         if (e.had) said.push(e.had === count ? "all already selected" : `${e.had.toLocaleString()} already selected`);
         if (src.hideIdle && !src.ticked.size) {
           const idle = e.ids.filter((id) => src.byId.get(id).idle && !src.selected.has(id)).length;
@@ -952,7 +960,7 @@ function renderPending() {
   $("badd").textContent = !adds.length
     ? "Add"
     : fresh
-      ? `Add ${plural(fresh)}`
+      ? `Add ${plural(fresh, "stream")}`
       : adds.every((e) => !isPattern(e.text))
         ? src.loaded
           ? "Add anyway"
@@ -993,10 +1001,9 @@ function renderAllBox() {
   const src = openSource();
   const listed = list.stations.flatMap((r) => r.shown);
   setGroupBox($("tickall"), src, listed);
-  const n = list.stations.length;
   $("bcount").textContent = !src.loaded
     ? ""
-    : `${listed.length.toLocaleString()} stream${listed.length === 1 ? "" : "s"} in ${n.toLocaleString()} station${n === 1 ? "" : "s"}`;
+    : `${plural(listed.length, "stream")} in ${plural(list.stations.length, "station")}`;
 }
 
 // ---------------------------------------------------------------- pattern builder
@@ -1441,7 +1448,7 @@ function cardState(src) {
   }
   if (src.listError) return { kind: "err", text: "Not connected" };
   if (src.loaded) {
-    return { kind: "ok", text: `${src.streams.length.toLocaleString()} stream${src.streams.length === 1 ? "" : "s"}`, quiet: true };
+    return { kind: "ok", text: plural(src.streams.length, "stream"), quiet: true };
   }
   return { kind: "", text: "Not connected" };
 }
@@ -2039,13 +2046,7 @@ class Viewer {
     $("display").replaceChildren(container, this.heliPane(), this.zoomPane());
     this.plot = new Plot(container, {
       windowMs: this.windowMs,
-      demean: state.demean,
-      detrend: state.detrend,
-      shared: !state.individual,
-      smooth: state.smooth,
-      delay: state.delay,
-      readout: state.readout,
-      oneColor: state.oneColor,
+      ...this.plotOptions(),
       filter: parseFilter(state.waveFilter),
       onLiveChange: (live) => this.liveChanged(live),
       onSelect: (key, t0, t1) => this.openZoom(key, t0, t1),
@@ -2335,8 +2336,7 @@ class Viewer {
   aheadOfClock(key, ms) {
     if (this.ahead.has(key)) return;
     this.ahead.add(key);
-    const days = Math.round(ms / 864e5);
-    const by = ms < 864e5 ? `${Math.round(ms / 1000)} s` : `${days} day${days === 1 ? "" : "s"}`;
+    const by = ms < 864e5 ? `${Math.round(ms / 1000)} s` : plural(Math.round(ms / 864e5), "day");
     const text =
       `${traceTitle(key)}: records dated ${by} ahead of this computer's clock ` +
       "(the station's clock or this computer's is wrong)";
@@ -2542,7 +2542,7 @@ class Viewer {
       this.eventsAt = Date.now();
       note(
         "eventnote",
-        `${events.length} event${events.length === 1 ? "" : "s"} since ${formatTime(since).slice(11, 16)} UTC ` +
+        `${plural(events.length, "event")} since ${formatTime(since).slice(11, 16)} UTC ` +
           `from ${hostOf(url)}`,
       );
       this.updatePhases();
@@ -2603,7 +2603,7 @@ class Viewer {
         shown = eventsInView(this.phaseMarks(state.tab), first, first + count * this.heliLineMs);
       } else if (this.plot) {
         const end = this.plot.viewEnd();
-        const marks = [...this.traces.keys()].flatMap((k) => this.phaseMarks(k));
+        const marks = [...this.plot.traces.values()].flatMap((t) => t.markers);
         shown = eventsInView(marks, end - this.plot.spanMs, end);
       }
     }
@@ -2683,20 +2683,24 @@ class Viewer {
     this.plot.setMarkers(key, this.phaseMarks(key));
   }
 
+  plotOptions() {
+    const { demean, detrend, smooth, delay, readout, oneColor, individual } = state;
+    return { demean, detrend, smooth, delay, readout, oneColor, shared: !individual };
+  }
+
   /// Display options apply without reconnecting
   setOptions() {
     $("traces")?.classList.remove("h-auto", "h-s", "h-m", "h-l", "h-xl");
     $("traces")?.classList.add(`h-${state.height}`);
     this.fitHeight();
-    this.plot?.setOptions({
-      demean: state.demean,
-      detrend: state.detrend,
-      shared: !state.individual,
-      smooth: state.smooth,
-      delay: state.delay,
-      readout: state.readout,
-      oneColor: state.oneColor,
-    });
+    this.plot?.setOptions(this.plotOptions());
+  }
+
+  /// Redraw in the page's current colours
+  setColors() {
+    this.plot?.setColors();
+    this.heli?.setColors();
+    this.snippet?.setColors();
   }
 
   setPaused(paused) {
@@ -3248,6 +3252,13 @@ class Viewer {
     pane.querySelector(".history").hidden = !e.history;
   }
 
+  /// Every helicorder opened made again, with the options now set
+  reloadHelis() {
+    for (const [key, e] of this.helis) this.loadHeli(key, e);
+    this.heli.setData(this.helis.get(state.tab)?.data || null);
+    this.renderHeliBar();
+  }
+
   /// A new span or line length: every helicorder opened is rebuilt at it.  A
   /// line too short for the span (heliLineParam) becomes the default.
   setHeliTimes(span, line) {
@@ -3256,10 +3267,7 @@ class Viewer {
     saveView();
     this.heli.spanMs = this.heliSpanMs;
     this.heli.lineMs = this.heliLineMs;
-    for (const [key, e] of this.helis) this.loadHeli(key, e);
-    const e = this.helis.get(state.tab);
-    this.heli.setData(e ? e.data : null);
-    this.renderHeliBar();
+    this.reloadHelis();
     if (this.running && state.phases) this.loadEvents(); // events over the new span
   }
 
@@ -3271,10 +3279,7 @@ class Viewer {
     saveView();
     if (!this.heli) return; // stopped meanwhile
     this.closeZoom();
-    for (const [key, e] of this.helis) this.loadHeli(key, e);
-    const e = this.helis.get(state.tab);
-    this.heli.setData(e ? e.data : null);
-    this.renderHeliBar();
+    this.reloadHelis();
   }
 
   /// The filters' sliders go up to the highest Nyquist frequency of the
@@ -3644,9 +3649,7 @@ function applyTheme() {
   const choice = themeChoice();
   const dark = choice === "dark" || (choice === "system" && darkQuery.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  viewer.plot?.setColors();
-  viewer.heli?.setColors();
-  viewer.snippet?.setColors();
+  viewer.setColors();
   showSwatches();
 }
 
@@ -3680,9 +3683,7 @@ function changeEventRule() {
 function applyColors() {
   if (state.colors) document.documentElement.dataset.colors = state.colors;
   else delete document.documentElement.dataset.colors;
-  viewer.plot?.setColors();
-  viewer.heli?.setColors();
-  viewer.snippet?.setColors();
+  viewer.setColors();
 }
 
 /// A tile in the settings for each trace palette, showing its colours in
@@ -3778,13 +3779,7 @@ function init() {
     },
   });
   waveFilter.set(state.waveFilter);
-  $("demean").checked = state.demean;
-  $("detrend").checked = state.detrend;
-  $("smooth").checked = state.smooth;
-  $("delay").checked = state.delay;
-  $("readout").checked = state.readout;
-  $("individual").checked = state.individual;
-  $("phases").checked = state.phases;
+  for (const name of [...TRACE_FLAGS, "phases"]) $(name).checked = state[name];
   $("eventws").value = state.eventWs;
   $("eventrefresh").value = state.eventRefresh;
   $("openstations").value = state.openStations;
@@ -4061,12 +4056,7 @@ function init() {
     };
   };
   option("height", (el) => el.value);
-  option("demean", (el) => el.checked);
-  option("detrend", (el) => el.checked);
-  option("smooth", (el) => el.checked);
-  option("delay", (el) => el.checked);
-  option("readout", (el) => el.checked);
-  option("individual", (el) => el.checked);
+  for (const name of TRACE_FLAGS) option(name, (el) => el.checked);
   $("onecolor").onchange = () => {
     state.oneColor = $("onecolor").checked;
     saveView();

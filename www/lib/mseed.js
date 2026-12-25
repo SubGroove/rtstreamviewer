@@ -39,7 +39,7 @@ function epochMs(year, doy, hour, min, sec) {
 }
 
 /// Whether bytes start with a miniSEED 3 header
-export function isMseed3(bytes) {
+function isMseed3(bytes) {
   return bytes.length >= 3 && bytes[0] === 0x4d && bytes[1] === 0x53 && bytes[2] === 3;
 }
 

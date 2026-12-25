@@ -85,8 +85,38 @@ const COLORS = {
 const offAt = (off, t) => (off ? off.a + off.b * (t - off.t0) : 0);
 const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT = `11px ${FONT_FAMILY}`;
-const MARKER_HIT = 4; // CSS px either side of a marker for the readout
 const DIM_ALPHA = 0.35; // of a trace where a filter's fresh start rings
+
+export const MARKER_HIT = 4; // CSS px either side of a phase mark for the hover text
+
+/// Phase marks ([{ms, phase, text}]) sorted by time, or null when they are
+/// the same as `old`
+export function newMarks(old, marks) {
+  const next = [...marks].sort((a, b) => a.ms - b.ms);
+  const same = next.length === old.length &&
+    next.every((m, i) => m.ms === old[i].ms && m.phase === old[i].phase && m.text === old[i].text);
+  return same ? null : next;
+}
+
+/// The marks within `near` ms of t
+export const marksNear = (marks, t, near) => marks.filter((m) => Math.abs(m.ms - t) <= near);
+
+export const markColor = (colors, m) => colors[m.phase === "S" ? "phase-s" : "phase-p"];
+
+/// Send a pointer's events to el until it lifts
+export function capturePointer(el, e) {
+  try {
+    el.setPointerCapture(e.pointerId);
+  } catch (_) {
+    // a pointer the browser no longer tracks: go on without capture
+  }
+}
+
+/// The factor a wheel event zooms by, below 1 to zoom in
+export function wheelFactor(e) {
+  const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+  return Math.exp(dy * 0.002);
+}
 
 // time-axis steps, ms
 const STEPS = [
@@ -601,10 +631,8 @@ export class Plot {
   setMarkers(key, markers) {
     const t = this.traces.get(key);
     if (!t) return;
-    const next = [...markers].sort((a, b) => a.ms - b.ms);
-    const same = next.length === t.markers.length &&
-      next.every((m, i) => m.ms === t.markers[i].ms && m.phase === t.markers[i].phase && m.text === t.markers[i].text);
-    if (same) return;
+    const next = newMarks(t.markers, markers);
+    if (!next) return;
     t.markers = next;
     t.full = true;
     if (this.hover?.key === key) this.showHover();
@@ -658,15 +686,6 @@ export class Plot {
     if (!t) return;
     t.name.title = text;
     t.name.style.pointerEvents = text ? "auto" : "none";
-  }
-
-  /// Redraw a trace's spectrogram (after its tape changed)
-  touch(key) {
-    const t = this.traces.get(key);
-    if (t) {
-      t.specDirty = true;
-      this.request();
-    }
   }
 
   /// Show a spectrogram strip under a trace, drawn from `tape`; null
@@ -1027,7 +1046,7 @@ export class Plot {
     // clipped, so a column is drawn the same however the range is cut
     const marks = this.markersIn(t, ctx, xa, xb, origin, step, lw);
     for (const m of marks) {
-      ctx.fillStyle = this.colors[m.phase === "S" ? "phase-s" : "phase-p"];
+      ctx.fillStyle = markColor(this.colors, m);
       ctx.fillRect(m.x, 0, lw, H);
     }
 
@@ -1092,7 +1111,7 @@ export class Plot {
       ctx.textBaseline = "bottom";
       ctx.textAlign = "left";
       for (const m of marks) {
-        ctx.fillStyle = this.colors[m.phase === "S" ? "phase-s" : "phase-p"];
+        ctx.fillStyle = markColor(this.colors, m);
         ctx.fillText(m.phase, m.x + 2 * lw, H - Math.round(2 * this.dpr));
       }
     }
@@ -1339,7 +1358,7 @@ export class Plot {
     }
     if (tr) {
       const near = (MARKER_HIT * this.spanMs) / this.plotWidth();
-      for (const m of tr.markers) if (Math.abs(m.ms - t) <= near) lines.push(`${m.phase}  ${m.text}`);
+      for (const m of marksNear(tr.markers, t, near)) lines.push(`${m.phase}  ${m.text}`);
     }
     if (!lines.length) {
       this.readout.hidden = true;
@@ -1410,7 +1429,7 @@ export class Plot {
     }
     const row = e.target.closest(".trace");
     if (!row || !this.el.contains(row)) return;
-    this.capture(e);
+    capturePointer(this.el, e);
     e.preventDefault();
     this.press = {
       id: e.pointerId,
@@ -1434,17 +1453,9 @@ export class Plot {
     }, HOLD_MS);
   }
 
-  capture(e) {
-    try {
-      this.el.setPointerCapture(e.pointerId);
-    } catch (_) {
-      // a pointer the browser no longer tracks: go on without capture
-    }
-  }
-
   startPan(e) {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    this.capture(e);
+    capturePointer(this.el, e);
     e.preventDefault();
   }
 
@@ -1534,8 +1545,7 @@ export class Plot {
     const t = this.timeAt(x);
     if (t === null) return;
     e.preventDefault();
-    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-    this.zoomAbout(t, Math.exp(dy * 0.002));
+    this.zoomAbout(t, wheelFactor(e));
   }
 
   zoomAbout(t, factor) {

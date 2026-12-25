@@ -33,18 +33,24 @@ import { FilterRun, settleMs } from "./filter.js";
 import {
   DOUBLE_MS,
   DRAG_PX,
+  MARKER_HIT,
   MIN_SPAN_MS,
   SELECT_COLOR,
   SELECT_MAX_MS,
+  capturePointer,
   colorList,
   dayOf,
   drawSpectrogram,
   formatValue,
   localLabel,
+  markColor,
+  marksNear,
+  newMarks,
   niceTicks,
   selectionRange,
   tickLabel,
   timeStep,
+  wheelFactor,
   zoneName,
 } from "./plot.js";
 import { SpectrogramTape } from "./spectrogram.js";
@@ -59,7 +65,6 @@ const FILL = 0.35; // the typical line's half range, as a fraction of the line s
 const CLIP = 2; // traces are clipped at this many line spacings from their line
 const REDRAW_MS = 500; // the most often a live helicorder is drawn again
 const FONT = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
-const MARKER_HIT = 4; // CSS px either side of a phase mark for the hover text
 const MARK_LABEL_PITCH = 12; // CSS px: lines closer than this have no P and S labels
 
 // line colours, cycling down the stack, and the rest; overridden by CSS
@@ -81,19 +86,9 @@ const TICKS = [6e4, 12e4, 3e5, 6e5, 9e5, 18e5, 36e5, 72e5];
 
 const pad = (n) => String(n).padStart(2, "0");
 
-/// Phase marks ([{ms, phase, text}]) sorted by time, or null when they are
-/// the same as `old`
-function newMarks(old, marks) {
-  const next = [...marks].sort((a, b) => a.ms - b.ms);
-  const same = next.length === old.length &&
-    next.every((m, i) => m.ms === old[i].ms && m.phase === old[i].phase && m.text === old[i].text);
-  return same ? null : next;
-}
-
-/// The marks within `near` ms of t
-const marksNear = (marks, t, near) => marks.filter((m) => Math.abs(m.ms - t) <= near);
-
-const markColor = (colors, m) => colors[m.phase === "S" ? "phase-s" : "phase-p"];
+/// The index of the first sample of a record after latestMs, the latest taken
+const firstAfter = (latestMs, startMs, dt) =>
+  startMs <= latestMs + dt / 2 ? Math.floor((latestMs - startMs) / dt + 0.5) + 1 : 0;
 
 /// "HH:MM", local or UTC
 function hhmm(ms, local) {
@@ -147,8 +142,7 @@ export class HeliData extends Level {
   append(startMs, rate, samples) {
     if (!(rate > 0) || !samples.length) return;
     const dt = 1000 / rate;
-    let i = 0;
-    if (startMs <= this.latestMs + dt / 2) i = Math.floor((this.latestMs - startMs) / dt + 0.5) + 1;
+    let i = firstAfter(this.latestMs, startMs, dt);
     if (startMs < this.splitMs) i = Math.max(i, Math.ceil((this.splitMs - startMs) / dt - 1e-9));
     if (i >= samples.length) return;
     if (this.liveRun) this.keepHead(startMs, rate, samples, i);
@@ -230,8 +224,7 @@ export class HeliData extends Level {
   appendHistory(startMs, rate, samples) {
     if (!(rate > 0) || !samples.length) return;
     const dt = 1000 / rate;
-    let i = 0;
-    if (startMs <= this.historyMs + dt / 2) i = Math.floor((this.historyMs - startMs) / dt + 0.5) + 1;
+    const i = firstAfter(this.historyMs, startMs, dt);
     const end = Math.min(samples.length, Math.ceil((this.splitMs - startMs) / dt - 1e-9));
     if (i >= end) return;
     this.take(this.historyRun, startMs, rate, samples, i, end);
@@ -428,11 +421,7 @@ export class Helicorder {
     const t = this.timeAt(e);
     if (t === null) return;
     e.preventDefault();
-    try {
-      this.canvas.setPointerCapture(e.pointerId);
-    } catch (_) {
-      // a pointer the browser no longer tracks: select without capture
-    }
+    capturePointer(this.canvas, e);
     this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t, moved: false, before: this.selection };
   }
 
@@ -787,8 +776,7 @@ export class SnippetData {
   append(startMs, rate, samples) {
     if (!(rate > 0) || !samples.length) return;
     const dt = 1000 / rate;
-    let i = 0;
-    if (startMs <= this.latestMs + dt / 2) i = Math.floor((this.latestMs - startMs) / dt + 0.5) + 1;
+    let i = firstAfter(this.latestMs, startMs, dt);
     if (startMs < this.splitMs) i = Math.max(i, Math.ceil((this.splitMs - startMs) / dt - 1e-9));
     if (i >= samples.length) return;
     this.latestMs = startMs + (samples.length - 1) * dt;
@@ -827,8 +815,7 @@ export class SnippetData {
   appendHistory(startMs, rate, samples) {
     if (!(rate > 0) || !samples.length) return;
     const dt = 1000 / rate;
-    let i = 0;
-    if (startMs <= this.historyMs + dt / 2) i = Math.floor((this.historyMs - startMs) / dt + 0.5) + 1;
+    let i = firstAfter(this.historyMs, startMs, dt);
     if (startMs < this.historyFrom) i = Math.max(i, Math.ceil((this.historyFrom - startMs) / dt - 1e-9));
     const end = Math.min(samples.length, Math.ceil((this.historyTo - startMs) / dt - 1e-9));
     if (i >= end) return;
@@ -1050,11 +1037,7 @@ export class Snippet {
     }
     e.preventDefault();
     if (this.pointers.size >= 2 || (!touch && (this.drag || this.pointers.size))) return;
-    try {
-      this.canvas.setPointerCapture(e.pointerId);
-    } catch (_) {
-      // a pointer the browser no longer tracks: go on without capture
-    }
+    capturePointer(this.canvas, e);
     if (pan || this.drag || this.pointers.size) {
       // a second finger turns the first one's drag into a pinch
       const d = this.drag;
@@ -1144,9 +1127,7 @@ export class Snippet {
     if (t === null) return;
     e.preventDefault();
     if (this.drag || this.pointers.size) return;
-    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-    if (!dy) return;
-    this.zoomAbout(t, Math.exp(dy * 0.002));
+    if (e.deltaY) this.zoomAbout(t, wheelFactor(e));
   }
 
   /// Mark predicted phase arrivals: [{ms, phase ("P" or "S"), text}], the

@@ -49,7 +49,7 @@ export function labelOf(id) {
 /// The RegExp source for a glob: * any run of characters, ? one, and
 /// [abc], [a-z] or [!abc] (also [^abc]) one of a set; `any` is what a
 /// wildcard may stand for.  A [ without its ] is literal.
-export function globSource(glob, any = ".") {
+function globSource(glob, any = ".") {
   const esc = (c) => c.replace(/[.+^${}()|[\]\\*?\-]/g, "\\$&");
   let out = "";
   for (let i = 0; i < glob.length; i++) {
