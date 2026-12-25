@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
 ### Added
 
 - The `f` key fills the screen with the view shown, the traces or a helicorder; `f` or Esc
@@ -28,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Stream list**, in the settings (`openstations` in a link or `defaults.toml`): a list of
   fewer stations than this, 5 by default, shows their channels from the start.
 - A slider above each **Filter** list sets any range of frequencies, up to the highest
-  Nyquist frequency of the streams viewed, with the range set written below it. The presets are still there and move its handles.
+  Nyquist frequency of the streams viewed, with the range set written below it. The
+  presets are still there and move its handles.
 
 ### Changed
 
@@ -177,7 +180,8 @@ Initial version of a real-time stream viewer.
 - Publishing a GitHub release deploys `www/` to GitHub Pages, set up to view
   EarthScope's server.
 
-[Unreleased]: https://github.com/SubGroove/rtstreamviewer/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/SubGroove/rtstreamviewer/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/SubGroove/rtstreamviewer/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/SubGroove/rtstreamviewer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/SubGroove/rtstreamviewer/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SubGroove/rtstreamviewer/releases/tag/v0.1.0
