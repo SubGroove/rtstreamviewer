@@ -220,7 +220,9 @@ WebSocket --> worker.js: SeedLinkSession (seedlink.js) --> decodeRecord (mseed.j
   time (`TIME`), at the end of the station's stream read least far, so a
   stream lagging the others is not skipped past, and never after now.
   Records sent again are dropped by TraceData. A live session reaches back
-  no further than it did when it started (`resumePoints`): a station whose
+  no further than its look-back, the window when it started (`resumePoints`;
+  given apart to `start` for a label new to a view, whose session starts from
+  now): a station whose
   latest data is older than that (cut off for hours, or the computer asleep)
   starts again a window back rather than resuming, and a station not yet
   read starts a window back rather than at the page's opening, so a
@@ -292,7 +294,10 @@ Spectrogram tapes are made again from those samples.
   fed meanwhile (history and live records together would break their runs)
   and are made again from the samples when the history is in. Helicorders
   skip records at or before their latest, so they are unchanged. Events are
-  asked for again, their lookback following the window.
+  asked for again, their lookback following the window. A helicorder opened before
+  the history is in starts from traces with a gap, and skips what fills it, so it is
+  loaded again once the history is in (`partial`, `endBackfill`); so too after streams
+  are added.
 
 ## Drawing
 
@@ -584,7 +589,9 @@ length (`lineLayout`), the newest at the bottom.
   when the server closes after data has flowed, rather than reconnecting;
   the page also gives up after 20 s without history (a stream the server
   holds nothing more of). A span or line length change rebuilds the
-  helicorder and asks again, back from its earliest sample; closing the tab
+  helicorder and asks again, back from its earliest sample, or for the whole span
+  when its history was still loading: that comes oldest first, so what is held has
+  a gap; closing the tab
   or stopping cancels it.
 - **Envelope only.** `HeliData` keeps min, max, count and sum per column
   of absolute time, as `TraceData`'s level 0, in a ring of the span and a

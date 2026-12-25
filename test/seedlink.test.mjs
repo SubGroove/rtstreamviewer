@@ -554,6 +554,21 @@ test("a live session reaches back no further than its window on a reconnect", ()
   ]);
 });
 
+test("a session started from now with a look-back resumes after a reconnect", () => {
+  globalThis.WebSocket = FakeSocket;
+  const s = idle(4, ["XX_A_00_B_H_Z"]);
+  s.o.onStatus = () => {};
+  const now = Date.now();
+  s.start(now, 300000); // a label added to a view
+  s.lastSeq = new Map([["XX_A", 5n]]);
+  s.ends = new Map([["XX_A_00_B_H_Z", now + 20000]]);
+  assert.equal(s.resumePoints(now + 60000).seq.get("XX_A"), 5n, "resumes by sequence");
+  const r = s.resumePoints(now + 3600000);
+  assert.ok(!r.seq.has("XX_A"), "cut off for longer than the look-back");
+  assert.equal(r.startMs, now + 3600000 - 300000);
+  s.stop();
+});
+
 test("v3 resumes a station at its stream read least far, within the window and not after now", () => {
   const now = Date.UTC(2026, 5, 1, 12);
   const window = 300000;

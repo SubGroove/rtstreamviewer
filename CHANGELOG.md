@@ -48,6 +48,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so hovering no longer resizes the helicorder. The closer look's local time has its time
   zone. While dragging, a range is shown only when its ends differ to the second.
 
+### Fixed
+
+- Changing a helicorder's **Span** or **Lines** while its history was loading left a gap
+  that was never filled.
+- A helicorder opened while the traces' history was loading under live data, after a
+  longer **Time range** or added streams, kept a gap.
+- Labeled copies added to a running view lost data at every reconnect: their connection
+  started again from the present instead of resuming.
+- **Lines** too short for a long span (over 1000 lines) are no longer accepted in the page,
+  as in a link, where a reload changed them.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

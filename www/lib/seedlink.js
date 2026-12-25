@@ -612,10 +612,11 @@ export function commandsV3({ ids, auth = null, endMs = null }, resumeAt, startMs
 /// One SeedLink data connection for a set of streams, all with the same
 /// label ("" for unlabeled streams).  It reconnects with backoff after a
 /// lost connection and resumes each station after the last packet it read.
-/// A live session reaches back no further than it did when it started (the
-/// window): a station cut off for longer, or not yet read, starts again
-/// that far back rather than at its last packet or the session's start, so
-/// a reconnect after hours asleep does not bring hours of data.
+/// A live session reaches back no further than its look-back (the window;
+/// by default as far as when it started): a station cut off for longer, or
+/// not yet read, starts again that far back rather than at its last packet
+/// or the session's start, so a reconnect after hours asleep does not bring
+/// hours of data.
 ///
 /// options: {url, version (3|4), pipeline, ids, label, auth, agent, mseed,
 ///           onRecord(record|null, bytes), onStatus({connected, detail}),
@@ -641,9 +642,11 @@ export class SeedLinkSession {
     this.generation = 0; // bumped by reselect: an older connect gives up
   }
 
-  start(startMs) {
+  /// Read from startMs.  lookbackMs: how far back a reconnect may reach,
+  /// when that is not where it starts (a stream added to a view starts now)
+  start(startMs, lookbackMs = Date.now() - startMs) {
     this.startMs = startMs;
-    this.lookbackMs = Math.max(0, Date.now() - startMs);
+    this.lookbackMs = Math.max(0, lookbackMs);
     this.running = true;
     this.connect();
   }

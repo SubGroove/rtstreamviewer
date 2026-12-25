@@ -1922,7 +1922,7 @@ class Viewer {
     this.traces = new Map(); // stream key -> {button, tape}
     this.keys = []; // the streams asked for, every server's, sorted
     this.keySet = new Set(); // the same, to look up
-    this.helis = new Map(); // stream key -> {data, gain, history}, once opened
+    this.helis = new Map(); // stream key -> {data, gain, history, partial}, once opened
     this.historyIds = new Map(); // history request id -> stream key
     this.nextHistory = 1;
     this.heli = null; // the Helicorder drawing the shown tab
@@ -2367,6 +2367,12 @@ class Viewer {
     if (this.refetching) {
       this.refetching = false;
       this.rebuildTapes();
+      // so are helicorders made meanwhile, from traces with a gap
+      for (const [key, e] of this.helis) {
+        if (!e.partial) continue;
+        this.loadHeli(key, e);
+        if (key === state.tab) this.heli.setData(e.data);
+      }
       // a popup opened meanwhile took no history coming in under live data:
       // it is filled again from what the traces now hold
       const z = this.zoom;
@@ -2861,8 +2867,10 @@ class Viewer {
     };
     choose(span, state.heliSpan);
     choose(line, state.heliLine);
-    span.onchange = () => this.setHeliTimes(span.value, state.heliLine);
-    line.onchange = () => this.setHeliTimes(state.heliSpan, line.value);
+    span.onchange = line.onchange = () => {
+      this.setHeliTimes(span.value, line.value);
+      choose(line, state.heliLine);
+    };
     this.heliFilter = filterControl(pane.querySelector(".filterbox"), {
       // each filter loads the helicorders again: wait for the slider to settle
       onChange: (id, slid) => {
@@ -3163,13 +3171,18 @@ class Viewer {
   loadHeli(key, e) {
     const lineMs = this.heliLineMs;
     const pixels = (window.screen?.width || 0) * (window.devicePixelRatio || 1);
-    const old = e.data;
+    // kept only when whole: history arrives oldest first, so with some still
+    // to come there is a gap that would not be asked for again
+    const old = e.history || e.partial ? null : e.data;
     const filter = parseFilter(state.heliFilter);
     e.data = new HeliData(this.heliSpanMs + lineMs, heliColumnMs(lineMs, pixels), filter);
     // what it collected is kept only when filtered the same: with another
     // filter it loads again, from the traces' samples and the server
     if (old && (old.filter?.id || "") === (filter?.id || "")) e.data.absorb(old);
     for (const c of this.plot?.traces.get(key)?.data.segments() || []) e.data.append(c.startMs, c.rate, c.samples);
+    // history coming in under the traces' live data: their samples have a gap,
+    // and it is loaded again once that is in (endBackfill)
+    e.partial = this.refetching;
     this.fetchHeliHistory(key, e);
   }
 
@@ -3235,10 +3248,11 @@ class Viewer {
     pane.querySelector(".history").hidden = !e.history;
   }
 
-  /// A new span or line length: every helicorder opened is rebuilt at it
+  /// A new span or line length: every helicorder opened is rebuilt at it.  A
+  /// line too short for the span (heliLineParam) becomes the default.
   setHeliTimes(span, line) {
     state.heliSpan = span;
-    state.heliLine = line;
+    state.heliLine = heliLineParam(line, span);
     saveView();
     this.heli.spanMs = this.heliSpanMs;
     this.heli.lineMs = this.heliLineMs;

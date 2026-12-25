@@ -163,8 +163,9 @@ function startFill(m, label, ids, startMs, endMs) {
   session.start(startMs);
 }
 
-/// A live connection for one label's streams, from startMs
-function startLive(m, label, ids) {
+/// A live connection for one label's streams, from startMs; lookbackMs as for
+/// SeedLinkSession.start
+function startLive(m, label, ids, lookbackMs) {
   const session = new SeedLinkSession({
     url: m.url,
     version: m.version,
@@ -179,7 +180,7 @@ function startLive(m, label, ids) {
     onError: (text) => postMessage({ type: "error", text }),
   });
   sessions.set(label, session);
-  session.start(m.startMs);
+  session.start(m.startMs, lookbackMs);
 }
 
 function stop() {
@@ -244,9 +245,9 @@ self.onmessage = ({ data: m }) => {
     for (const { label, ids } of m.links) {
       const s = sessions.get(label);
       if (s) s.reselect(ids, m.startMs);
-      else startLive(m, label, ids);
+      else startLive(m, label, ids, m.startMs - m.fill.startMs); // the window
     }
-    for (const { label, ids } of m.fill?.links || []) startFill(m, label, ids, m.fill.startMs, m.fill.endMs);
+    for (const { label, ids } of m.fill.links) startFill(m, label, ids, m.fill.startMs, m.fill.endMs);
     return;
   }
   if (m.type !== "start") return;
