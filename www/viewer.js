@@ -3588,6 +3588,7 @@ const sideOpen = () => document.body.classList.contains("side-shown");
 
 /// Show or hide the settings fly-out
 function setSettings(open) {
+  if (open) closeMenu(); // it would lie above #settingsback
   $("settings").classList.toggle("on", open);
   $("settingstoggle").setAttribute("aria-expanded", String(open));
   if (!open) $("linknote").textContent = ""; // a link copied is of the view then
@@ -3947,9 +3948,13 @@ function init() {
   });
   $("help").addEventListener("close", () => $("settingstoggle").focus());
   // the settings fly-out: the gear opens and closes it, as does a press
-  // anywhere outside it; the same for a card's menu
+  // anywhere outside it.  Over the traces or a helicorder that press falls on
+  // #settingsback, which keeps it from them; it closes on the click, as
+  // closing at the press would uncover them before the press ends
   $("settingstoggle").onclick = () => setSettings(!$("settings").classList.contains("on"));
+  $("settingsback").onclick = () => setSettings(false);
   document.addEventListener("pointerdown", (ev) => {
+    if (ev.target === $("settingsback")) return; // closes the settings alone
     // the closer look closes too, unless the press is on the helicorder, an
     // earthquake listed under it or a trace, which may select again
     const on = (selector) => ev.target.closest?.(selector);

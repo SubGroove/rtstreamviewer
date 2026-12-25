@@ -263,7 +263,9 @@ the date instead.
 ### Settings
 
 The **⚙** button at the right of the header (or the `]` key) opens the settings panel; the button, `]`, Esc
-or a press outside it closes it. These change at once, without reconnecting.
+or a press outside it closes it. On the traces or a helicorder that press does nothing else; elsewhere, as in the
+stream list, it also acts as usual.
+The settings change at once, without reconnecting.
 
 - **Theme** is Light, Dark or Device (following the device's light or dark
   preference), remembered by the browser.

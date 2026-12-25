@@ -138,6 +138,13 @@
     transform: translateX(100%); visibility: hidden; transition: transform .18s ease, visibility 0s .18s;
   }
   #settings.on { transform: none; visibility: visible; transition: transform .18s ease; }
+  /* over the traces or helicorder (and a closer look) while the settings are
+     open, unseen: a press there closes them and goes no further.  The view's
+     bar and the Data sources panel, a drawer on phones, stay above it. */
+  #settingsback { display: none; grid-area: main; z-index: 16; }
+  #settings.on + #settingsback { display: block; }
+  #settings.on ~ main :is(.viewhead, .helibar) { z-index: 17; }
+  #settings.on ~ :is(aside, #sidehandle) { z-index: 18; }
   #settings label { display: flex; gap: 6px; align-items: center; }
   #settings label.field { justify-content: space-between; color: var(--muted); }
   /* the theme: a pill of three choices, the chosen one filled */
@@ -823,6 +830,7 @@
   </div>
   <div class="about"></div>
 </div>
+<div id="settingsback"></div>
 
 <!-- Help and documentation: kept in the page, so it needs no other file and
      loads nothing. Keep it in step with README.md's Use section. -->
@@ -1066,7 +1074,8 @@
     <section id="help-settings">
       <h3>Settings</h3>
       <p>The <b>⚙</b> button (or <kbd>]</kbd>) opens the settings. Changes apply at once,
-        without reconnecting.</p>
+        without reconnecting. A press outside the settings closes them; on the traces or
+        a helicorder it does nothing else.</p>
       <ul>
         <li><b>Copy link to share this view</b> copies a link to the view. Where the
           browser refuses the clipboard, the link is shown to copy by hand.</li>

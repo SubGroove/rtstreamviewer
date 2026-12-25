@@ -42,7 +42,12 @@ when that server also serves the page, and without an allow-list it is an open p
   the history progress, both hidden while a helicorder is shown), and a
   helicorder's in the same place and style. The other options are in a
   settings panel that slides in from the right under the header (the gear or
-  `]` toggles it; Esc or a press outside closes it). See "Data sources" below for the servers and their streams.
+  `]` toggles it; Esc or a press outside closes it). While it is open an unseen
+  element, `#settingsback`, covers the traces or helicorder, so the press that closes it
+  doesn't also open a closer look; it closes on the click, since closing at `pointerdown`
+  would leave the rest of the press to the traces. The header, the view's bar and the
+  Data sources panel are not covered: a press there closes the settings and acts too.
+  See "Data sources" below for the servers and their streams.
   The settings' Help and documentation (or `?`) opens a modal `<dialog>` describing
   every feature for the page's users. Its text is written in `index.html` rather than
   kept in a file of its own, so it adds no file to ringserver-nt's copy of `www/` and

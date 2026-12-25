@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- With the settings open, a press on the traces or a helicorder only closes them: it no
+  longer also opens a closer look.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
