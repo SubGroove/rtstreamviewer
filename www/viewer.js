@@ -27,8 +27,9 @@
 // 2,20,100 and 2.5,4,5,6 by default), colors (a trace palette's name,
 // from --palettes in the page's CSS; the first when absent), onecolor (0:
 // the traces take the palette's colours in turn) and openstations (a stream
-// list of fewer stations than this shows their channels; 5 when absent).  A stream key in spectro, heli and tab is the
-// stream ID for the first server and "N/ID" for server N.  The on/off
+// list of fewer stations than this shows their channels; 5 when absent).  A
+// stream key in spectro, heli and tab is the stream ID for the first server
+// and "N/ID" for server N.  The on/off
 // parameters take 1 or 0.  defaults.toml beside the page, when there is
 // one, sets defaults as TOML keys, such as `streams = ["IU_*"]` and
 // `phases = true`, which the URL overrides one parameter at a time (the

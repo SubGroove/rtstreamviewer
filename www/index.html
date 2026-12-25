@@ -773,7 +773,7 @@
     <input id="smooth" type="checkbox"> Smoothing</label>
   <label title="Trail the clock by how late data arrives, so new data is in place before it scrolls into view">
     <input id="delay" type="checkbox"> Delay</label>
-  <label title="Show a line across the traces at the pointer, with the UTC time and the sample value of the trace under it (on a touch screen, touch and hold)">
+  <label title="Show a line across the traces at the pointer, with the local and UTC time and the sample value of the trace under it (on a touch screen, touch and hold)">
     <input id="readout" type="checkbox"> Readout</label>
   <hr>
   <label title="Mark the predicted first P and first S arrivals of recent earthquakes on the traces, from the event service and the stations' coordinates from each server's station service">
@@ -880,7 +880,8 @@
         <li><b>Add server</b> adds a card. Type a WebSocket address (<code>ws://</code> or
           <code>wss://</code>), or pick <b>This server</b> or a well-known server, and press
           <b>Connect</b>. Streams selected on any number of servers are viewed together;
-          with more than one server, each trace is named with its server's host.</li>
+          with more than one server, each trace is marked with its server's number, as on
+          the card.</li>
         <li><b>The ⋯ menu</b> on a card:
           <ul>
             <li><b>Change address…</b> points the card at another server.</li>

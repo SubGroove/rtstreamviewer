@@ -5,11 +5,14 @@ A geophysical streaming data viewer.
 The viewer allows listing and selection of streams to plot and then
 they stream as marching seismograms.
 
-Capabilties include:
+Capabilities include:
 
 - streaming time series of selected streams in real-time
-- record section plotting in real-time
 - plotting of predicted arrival times on seismograms
+
+Planned, not yet there:
+
+- record section plotting in real-time
 - plotting of station maps with earthquake locations
 
 The viewer should be operational on desktop (for large display)
@@ -77,9 +80,9 @@ reply; the host when there is none) over its host or its state, the SeedLink
 version and how many of its streams are selected. Its ⋯ menu changes the
 address, shows the credentials, forces v3, reloads the list or removes the
 server. One card is open at a time (an accordion): only it shows the address,
-credentials, filter and stream list. There is one copy of those controls
+credentials, code boxes, stream list and selection. There is one copy of those controls
 (`#cardbody`), moved into the open card, so the virtual list code serves every
-server; each source keeps its own filter text, scroll position and opened
+server; each source keeps its own codes, ticks, scroll position and opened
 stations. The card open, by its place in the list (0 for none), is kept in
 sessionStorage (`rtstreamviewer.open:` and the path) for a reload of the tab,
 apart from the view so a link doesn't carry it; the first card opens when that place is
@@ -104,7 +107,8 @@ server and the well-known ones offered.
   feed and takes its traces away; the others go on. A source whose list failed
   to load keeps a feed it has, so a failed refresh does not stop its data.
 - **Names.** With more than one feed, a trace's name and a helicorder's title
-  add the server's host, and the line above the traces lists the hosts.
+  are led by the server's number, as on its card, with the host in its tooltip, and
+  the line above the traces lists the hosts by number.
 - **The panel slides.** On a wide screen it is a grid column. Closing slides it
   out by a transform, and the column is removed once it is out (at
   `transitionend`, with a timer in case that never comes, as in a background
@@ -126,7 +130,6 @@ Then it removes the query from the address bar. A link replaces the kept view
 rather than being merged with it: a link holds what differs from the defaults, so
 merging it with the recipient's own changes would show a view other than the
 sender's. Every change, and the opening itself, saves the view again (`saveView`).
-With several tabs open, the last change made in any of them is the one kept.
 **Copy link** in the settings builds the page's address with the same parameters
 (`viewLink`). Where the clipboard is refused (plain HTTP from another host is not a
 secure context), the link is shown to copy by hand. **Reset viewer to defaults** forgets the kept

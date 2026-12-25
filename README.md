@@ -137,12 +137,12 @@ make a site palette the default without listing it first, set `colors` in
   status dot (green and pulsing while streaming, amber while connecting, red on an
   error), the name the server reports (v4 `INFO ID`; the HELLO reply for v3) over its
   host, the SeedLink version and how many of its streams are selected. Click a card
-  to open it: it shows the server's address, a filter and its stream list. One card
-  is open at a time.
+  to open it: it shows the server's address, boxes to narrow its stream list, the list
+  and the selection. One card is open at a time.
 - **Add server** adds a card: type a WebSocket address, or pick **This server** or a
   well-known one, and press **Connect**. Streams selected on any number of servers
-  are viewed together, each trace named with its server's host when there is more
-  than one. The ⋯ menu on a card changes its address, shows its credentials, makes
+  are viewed together; when there is more than one, each trace is marked with its
+  server's number, as on the card (hover over it for the host). The ⋯ menu on a card changes its address, shows its credentials, makes
   it use SeedLink v3, refreshes its stream list or removes it. Removing a server or
   changing its address takes its traces away; the other servers keep streaming. If
   a server can't be reached its card says why, with **Try again**; the selection is
@@ -192,7 +192,7 @@ make a site palette the default without listing it first, set `colors` in
   trace is titled with its label, for example `FDSN:XX_STA__E_H_Z :LL`. Each label is
   read on its own SeedLink connection, because packets don't say which copy they came
   from. Labels need SeedLink v4 and a server that lists them, such as ringserver-nt.
-  In the filter and the URL, a labeled copy is `NET_STA_LOC_B_S_SS:LABEL`, so `*:LL`
+  In a selection and the URL, a labeled copy is `NET_STA_LOC_B_S_SS:LABEL`, so `*:LL`
   matches every LL copy.
 - **Time range**, in the bar above the traces, sets how much history is shown. Shortening it trims the traces at
   once; lengthening it keeps them shown while the longer history loads. **Plot height**
@@ -469,8 +469,9 @@ A link holds only what differs from the [defaults](#defaults), so when
   - `worker.js`: runs the sessions and decoding off the page's thread;
   - `trace.js`: samples and their min/max envelope;
   - `plot.js`: canvas traces, time axis, readout, pan and zoom;
-  - `spectrogram.js`: spectrogram strips;
-  - `helicorder.js`: helicorders;
+  - `filter.js`: the Butterworth filters and their slider's scale;
+  - `spectrogram.js`: spectrograms;
+  - `helicorder.js`: helicorders, and the closer look;
   - `fdsn.js`: channel details from fdsnws-station, earthquakes from GeoJSON feeds
     and fdsnws-event, and which events are marked at which stations;
   - `defaults.js`: reads `defaults.toml`;
