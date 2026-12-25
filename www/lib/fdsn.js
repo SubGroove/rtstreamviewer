@@ -289,3 +289,18 @@ export function eventsInView(marks, t0, t1) {
   }
   return [...byEvent.values()].sort((a, b) => b.ev.timeMs - a.ev.timeMs);
 }
+
+const LEAD_MS = 15000; // least time shown before an event's first arrival
+const TAIL_MS = 30000; // and after its last
+
+/// The time to view for one event's arrivals among a stream's phase marks
+/// ({ms, ev}): [t0, t1], from a quarter of S - P before the first to half of
+/// it after the last, or null when it has no mark
+export function eventWindow(marks, ev) {
+  const same = (e) => e && (ev.id ? e.id === ev.id : !e.id && e.timeMs === ev.timeMs);
+  const times = marks.filter((m) => same(m.ev)).map((m) => m.ms);
+  if (!times.length) return null;
+  const first = Math.min(...times);
+  const last = Math.max(...times);
+  return [first - Math.max(LEAD_MS, (last - first) / 4), last + Math.max(TAIL_MS, (last - first) / 2)];
+}

@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wheel or a pinch; drag with the middle button, Shift or two fingers to pan; double-click
   or press `r` to go back to the time selected. From a helicorder it reaches any time the
   helicorder shows, asking the server for more as needed; from a trace, the data held.
+- With **Phase arrivals** on, clicking an earthquake listed below a helicorder opens a
+  closer look at its P and S arrivals.
 - **Spectrogram**, in the closer look, shows a spectrogram below the waveform.
 - The settings show how long ago the earthquakes for **Phase arrivals** were last
   received, with a **Refresh** button to ask for them again now.

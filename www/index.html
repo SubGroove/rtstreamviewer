@@ -513,6 +513,15 @@
   .quakes[hidden] { display: none; }
   #display:has(+ .quakes:not([hidden])) { margin-bottom: 6px; }
   .quakes > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* under a helicorder each is a button, for a closer look at its arrivals */
+  .quakes button {
+    display: block; width: 100%; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none;
+    font: inherit; color: inherit; text-align: left; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .quakes button:hover { background: var(--hover); color: var(--text); }
+  .quakes button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  @media (pointer: coarse) { .quakes button { padding: 6px 0; } }
   .quakes b { color: var(--text); }
   #heli[hidden] { display: none; }
   .helibar .title { color: var(--text); font-weight: 600; }
@@ -1020,7 +1029,8 @@
           resolution, or drag along the lines to choose up to an hour. The selection opens
           in the same panel as on the <a href="#help-closer">traces</a>. Zooming out and
           panning there reach any time the helicorder shows, up to an hour at once, loading
-          more as needed.</li>
+          more as needed. With <a href="#help-phases">Phase arrivals</a> on, click an
+          earthquake listed below the helicorder to see its P and S arrivals.</li>
       </ul>
     </section>
 
@@ -1034,7 +1044,8 @@
         screen, touch and hold on a trace, or tap in the closer look).
         While any marks are in view, a banner at the bottom of the view lists their
         earthquakes, newest first: magnitude, place, origin time, depth and distance
-        from the stations shown.</p>
+        from the stations shown. Under a helicorder, click one for a closer look at its P
+        and S arrivals.</p>
       <ul>
         <li>It needs each server's <b>station service</b> (on its card in Data sources)
           for the stations' coordinates.</li>

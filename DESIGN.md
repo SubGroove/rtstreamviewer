@@ -685,7 +685,13 @@ length (`lineLayout`), the newest at the bottom.
   the page visible, and when the marks change; the DOM is touched only when
   its text changes. It is sticky at the bottom of the main area, at most
   about four lines before it scrolls, and `room()` leaves space for it so
-  Plot height Auto and the helicorder fit above it.
+  Plot height Auto and the helicorder fit above it. Under a helicorder its rows are
+  buttons that open the closer look over the event's arrivals at that station
+  (`eventWindow` in `fdsn.js`): from a quarter of S − P before the P, at least 15 s, to
+  half of it after the S, at least 30 s, so the onset and the S coda show at any
+  distance. The marks are read at the click, so a revised event opens at its latest
+  arrivals. Under the traces the rows are plain text, as an event there may be marked on
+  many traces.
 
 ## Phases, events and station metadata
 

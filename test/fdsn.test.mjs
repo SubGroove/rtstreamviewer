@@ -7,6 +7,7 @@ import {
   eventQueryUrl,
   eventShown,
   eventsInView,
+  eventWindow,
   fetchEvents,
   isFdsnEvent,
   parseEventRule,
@@ -202,6 +203,25 @@ test("eventsInView lists each event with a mark in view once, newest first", () 
   assert.deepEqual(eventsInView(marks, 0, 1000), []);
   // the ends of the range are in view
   assert.equal(eventsInView(marks, 9000, 9000).length, 1);
+});
+
+test("eventWindow covers an event's arrivals with margins that grow with S - P", () => {
+  const far = { id: "far", timeMs: 0 };
+  const near = { id: "near", timeMs: 0 };
+  const noId = { id: "", timeMs: 7000 };
+  const marks = [
+    { ms: 600000, phase: "P", ev: far },
+    { ms: 1200000, phase: "S", ev: far },
+    { ms: 100000, phase: "P", ev: near },
+    { ms: 110000, phase: "S", ev: near },
+    { ms: 500000, phase: "P", ev: noId }, // no S
+    { ms: 1, phase: "P" }, // no event
+  ];
+  assert.deepEqual(eventWindow(marks, far), [450000, 1500000]);
+  assert.deepEqual(eventWindow(marks, near), [85000, 140000]);
+  assert.deepEqual(eventWindow(marks, { ...noId }), [485000, 530000]);
+  assert.equal(eventWindow(marks, { id: "other", timeMs: 0 }), null);
+  assert.equal(eventWindow([], far), null);
 });
 
 test("fetchEvents checks a cached copy with the service only when fresh", async (t) => {

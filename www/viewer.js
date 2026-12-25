@@ -63,6 +63,7 @@ import { FILTERS, filterStops, filterTitle, parseFilter, rangeFilter, stopsOf } 
 import {
   distanceDeg,
   eventShown,
+  eventWindow,
   eventsInView,
   fetchChannels,
   fetchEvents,
@@ -2586,7 +2587,8 @@ class Viewer {
   }
 
   /// The earthquake banner, under the view shown: the events with a phase
-  /// mark in its time range (eventsInView), hidden when there are none
+  /// mark in its time range (eventsInView), hidden when there are none.
+  /// Under a helicorder each opens a closer look at its arrivals.
   updateBanner() {
     let shown = [];
     if (this.running && state.phases) {
@@ -2612,23 +2614,36 @@ class Viewer {
         ].join(" · "),
       ];
     });
-    const text = JSON.stringify(lines);
+    const ids = shown.map(({ ev }) => ev.id || String(ev.timeMs));
+    const text = JSON.stringify([state.tab, ids, lines]);
     if (text === this.bannerText) return;
     this.bannerText = text;
     const banner = $("quakes");
     const wasHidden = banner.hidden;
+    const focused = banner.contains(document.activeElement) ? document.activeElement.dataset.event : null;
     banner.replaceChildren(
-      ...lines.map(([mag, rest]) => {
-        const row = document.createElement("div");
+      ...lines.map(([mag, rest], i) => {
+        const row = document.createElement(state.tab ? "button" : "div");
+        if (state.tab) {
+          row.dataset.event = ids[i];
+          row.onclick = () => this.zoomEvent(shown[i].ev);
+        }
         const b = document.createElement("b");
         b.textContent = mag;
         row.append(b, ` ${rest}`);
-        row.title = `${mag} ${rest}`;
+        row.title = `${mag} ${rest}${state.tab ? "\nClick for a closer look at its P and S arrivals" : ""}`;
         return row;
       }),
     );
+    if (focused) [...banner.children].find((row) => row.dataset.event === focused)?.focus();
     banner.hidden = !lines.length;
     if (banner.hidden !== wasHidden) this.layout();
+  }
+
+  /// A closer look at an event's P and S arrivals on the helicorder shown
+  zoomEvent(ev) {
+    const range = state.tab && eventWindow(this.phaseMarks(state.tab), ev);
+    if (range) this.openZoom(state.tab, ...range);
   }
 
   /// The predicted first P and S of each event a stream's station should
@@ -2810,6 +2825,7 @@ class Viewer {
       this.renderHeliBar();
     }
     this.syncAnimation();
+    this.updateBanner(); // the events in this view
     this.layout();
   }
 
@@ -3924,10 +3940,10 @@ function init() {
   // anywhere outside it; the same for a card's menu
   $("settingstoggle").onclick = () => setSettings(!$("settings").classList.contains("on"));
   document.addEventListener("pointerdown", (ev) => {
-    // the closer look closes too, unless the press is on the helicorder or
-    // a trace, which may select again
+    // the closer look closes too, unless the press is on the helicorder, an
+    // earthquake listed under it or a trace, which may select again
     const on = (selector) => ev.target.closest?.(selector);
-    if (viewer.zoom && !on("dialog.zoom, .helibox") && (!on("#traces .trace") || on("button"))) viewer.closeZoom();
+    if (viewer.zoom && !on("dialog.zoom, .helibox, .quakes button") && (!on("#traces .trace") || on("button"))) viewer.closeZoom();
     if (!$("settings").contains(ev.target) && !$("settingstoggle").contains(ev.target)) setSettings(false);
     if (!$("cardmenu").hidden && !$("cardmenu").contains(ev.target) && !ev.target.closest?.(".more")) closeMenu();
   });

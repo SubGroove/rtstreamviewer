@@ -334,6 +334,8 @@ typical line fills its spacing; a large event is clipped two lines either side.
   The selection is shaded on the lines and opens in the same panel as on the traces
   ([above](#use)), with the helicorder's filter. There, zooming out and panning reach any
   time the helicorder shows, up to an hour at once, and what is missing is asked of the server.
+  With **Phase arrivals** on, click an earthquake listed below the helicorder for a closer
+  look at its P and S arrivals.
 - The **Waveforms** tab stays at the left while the helicorder tabs scroll sideways,
   and the arrow keys move between the tabs. The helicorders open are kept with the view.
 
@@ -359,7 +361,8 @@ pop-up (on a touch screen, a tap in the closer look).
 While any marks are in view, a banner at the bottom of the Waveforms view or the
 helicorder shown lists their earthquakes, newest first: magnitude, place, origin time
 (UTC), depth and distance (a range when several stations mark it). It shows about four
-at a time and scrolls for more, and it disappears when no mark is in view.
+at a time and scrolls for more, and it disappears when no mark is in view. Under a
+helicorder, clicking an earthquake opens a closer look from just before its P to after its S.
 
 - **Station service (optional)**, in each server's card in the Data sources panel, is the
   fdsnws-station service that gives that server's channels' coordinates (text format,
