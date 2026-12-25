@@ -9,7 +9,8 @@
 // a day of 100 Hz data costs a few MB.  Helicorder draws one HeliData on a
 // canvas.  A click on it, or a drag along its lines, selects a stretch of
 // time, as on the traces (plot.js); SnippetData holds that stretch's samples
-// and Snippet draws them, with their spectrogram when asked.
+// and Snippet draws them, with their spectrogram when asked, and zooms and
+// pans over them.
 //
 // This file is part of rtstreamviewer.
 //
@@ -30,8 +31,11 @@
 import { Level, columnMs } from "./trace.js";
 import { FilterRun, settleMs } from "./filter.js";
 import {
+  DOUBLE_MS,
   DRAG_PX,
+  MIN_SPAN_MS,
   SELECT_COLOR,
+  SELECT_MAX_MS,
   colorList,
   dayOf,
   drawSpectrogram,
@@ -760,6 +764,8 @@ export class SnippetData {
     this.splitMs = splitMs;
     this.chunks = []; // {startMs, rate, samples}, in time order
     this.latestMs = -Infinity; // the latest sample appended
+    this.historyFrom = -Infinity; // history is taken within these times
+    this.historyTo = splitMs;
     this.historyMs = -Infinity; // the latest history sample taken
     this.version = 0; // bumped with every change, for redrawing
     this.cache = null; // {version, id, chunks}: the latest view
@@ -789,14 +795,42 @@ export class SnippetData {
     this.put(startMs, rate, samples, i, samples.length);
   }
 
-  /// Add a record of history: its samples before splitMs, after the latest
-  /// history sample taken (records sent again on a reconnect)
+  /// Take over the samples of `old`, all of whose range is loaded, from
+  /// before splitMs (append brings the later ones).  Returns the stretches
+  /// before splitMs still to be asked for: [[from, to]]
+  absorb(old) {
+    const from = Math.max(this.t0, old.t0);
+    const to = Math.min(this.splitMs, old.t1);
+    if (from >= to) return this.t0 < this.splitMs ? [[this.t0, this.splitMs]] : [];
+    for (const c of old.chunks) {
+      const dt = 1000 / c.rate;
+      // cut exactly where a stretch asked for ends or begins
+      const a = this.t0 < from ? Math.max(0, Math.ceil((from - c.startMs) / dt - 1e-9)) : 0;
+      const b = Math.min(c.samples.length, Math.ceil((to - c.startMs) / dt - 1e-9));
+      if (a < b) this.put(c.startMs, c.rate, c.samples, a, b);
+    }
+    const missing = [];
+    if (this.t0 < from) missing.push([this.t0, from]);
+    if (to < this.splitMs) missing.push([to, this.splitMs]);
+    return missing;
+  }
+
+  /// Take history for [from, to) from here on
+  beginHistory(from, to) {
+    this.historyFrom = from > this.t0 ? from : -Infinity; // else a sample before t0 too
+    this.historyTo = to;
+    this.historyMs = -Infinity;
+  }
+
+  /// Add a record of history: its samples within the times being taken, after
+  /// the latest history sample taken (records sent again on a reconnect)
   appendHistory(startMs, rate, samples) {
     if (!(rate > 0) || !samples.length) return;
     const dt = 1000 / rate;
     let i = 0;
     if (startMs <= this.historyMs + dt / 2) i = Math.floor((this.historyMs - startMs) / dt + 0.5) + 1;
-    const end = Math.min(samples.length, Math.ceil((this.splitMs - startMs) / dt - 1e-9));
+    if (startMs < this.historyFrom) i = Math.max(i, Math.ceil((this.historyFrom - startMs) / dt - 1e-9));
+    const end = Math.min(samples.length, Math.ceil((this.historyTo - startMs) / dt - 1e-9));
     if (i >= end) return;
     this.historyMs = startMs + (end - 1) * dt;
     this.put(startMs, rate, samples, i, end);
@@ -817,7 +851,12 @@ export class SnippetData {
 
   /// Whether any sample falls within [t0, t1]
   get empty() {
-    return !this.chunks.some((c) => c.startMs <= this.t1 && c.startMs + (c.samples.length - 1) * (1000 / c.rate) >= this.t0);
+    return this.emptyIn(this.t0, this.t1);
+  }
+
+  /// Whether no sample falls within [t0, t1]
+  emptyIn(t0, t1) {
+    return !this.chunks.some((c) => c.startMs <= t1 && c.startMs + (c.samples.length - 1) * (1000 / c.rate) >= t0);
   }
 
   /// The sample nearest t, or null when none is within a sample interval:
@@ -840,28 +879,62 @@ const SNIP_R = 12;
 const SNIP_T = 8;
 const SNIP_B = 32; // the time axis: local over UTC
 const SNIP_STEP = 1 / 8; // of the FFT between columns: more than a strip's, as a slow stream has few in a short range
+const TAPE_MS = 120; // a spectrogram is made again this long after the view changes
 const SNIP_GAP = 8; // between the samples and their spectrogram
 
-/// Draws a SnippetData: its samples over its range, scaled to fit, with an
+/// [t0, t1] made at least minSpan and at most SELECT_MAX_MS long, about its
+/// middle, and moved to lie within [lo, hi]
+export function fitRange(t0, t1, lo, hi, minSpan = MIN_SPAN_MS) {
+  const span = Math.min(Math.max(t1 - t0, minSpan), SELECT_MAX_MS, hi - lo);
+  const a = Math.max(lo, Math.min(hi - span, (t0 + t1 - span) / 2));
+  return [a, a + span];
+}
+
+/// [t0, t1] with its length multiplied by factor, t staying in place, within
+/// [lo, hi] as fitRange
+export function zoomRange(t0, t1, t, factor, lo, hi, minSpan = MIN_SPAN_MS) {
+  const span = Math.min(Math.max((t1 - t0) * factor, minSpan), SELECT_MAX_MS, hi - lo);
+  const a = t - ((t - t0) / (t1 - t0)) * span;
+  return fitRange(a, a + span, lo, hi, minSpan);
+}
+
+/// Draws a SnippetData: its samples over the time viewed, scaled to fit, with an
 /// amplitude axis, their spectrogram below when asked, a time axis and, under
 /// the pointer, a crosshair
 ///
-/// options: {onHover({t, value, marks, x, y}|null)}: the time and sample under
-/// the pointer, the phase marks near it, and its place on the canvas, CSS px
+/// The time viewed starts as the one selected.  A drag zooms to the time it
+/// covers, the wheel or a pinch zooms about the pointer, the middle button,
+/// Shift or two fingers pan, and a double-click goes back to the time selected.
+///
+/// options: {onHover({t, value, marks, x, y, range}|null)}: the time and sample
+/// under the pointer, the phase marks near it, its place on the canvas, CSS px,
+/// and the range being dragged or null; onView(t0, t1): the user zoomed or
+/// panned; limits(): the times [lo, hi] the view is kept within
 export class Snippet {
   constructor(container, options = {}) {
     this.el = container;
     this.onHover = options.onHover || (() => {});
+    this.onView = options.onView || (() => {});
+    this.limits = options.limits || (() => this.home);
     this.data = null;
+    this.home = [0, 1]; // the time selected
+    this.t0 = 0; // the time viewed
+    this.t1 = 1;
+    this.drag = null; // a stretch being dragged: {id, x, t, to, moved}
+    this.pointers = new Map(); // those panning, or two pinching: id -> {x, y}
+    this.pinch = null;
+    this.lastTap = null; // a touch let go without moving: {at, x, y}
     this.hoverT = null;
     this.hoverY = null;
+    this.hoverPoint = null; // where the pointer was then: {clientX, clientY}
     this.filter = null; // from parseFilter
     this.spectro = false; // the spectrogram shown
-    this.tape = null; // {data, version, tape}: the latest spectrogram
+    this.tape = null; // {data, version, t0, t1, tape}: the latest spectrogram
+    this.tapeTimer = null;
     this.marks = []; // phase marks, by time: [{ms, phase, text}]
     this.markVersion = 0;
     this.canvas = document.createElement("canvas");
-    Object.assign(this.canvas.style, { display: "block", width: "100%", height: "100%", touchAction: "none" });
+    Object.assign(this.canvas.style, { display: "block", width: "100%", height: "100%", cursor: "crosshair", touchAction: "none" });
     this.el.append(this.canvas);
     this.colors = { ...COLORS };
     this.readColors();
@@ -869,25 +942,211 @@ export class Snippet {
     this.raf = 0;
     this.resizer = new ResizeObserver(() => this.request(true));
     this.resizer.observe(this.canvas);
-    const hover = (e) => this.hoverAt(e);
-    this.canvas.addEventListener("pointerdown", hover);
-    this.canvas.addEventListener("pointermove", (e) => {
-      if (e.pointerType === "mouse" || e.buttons) hover(e);
+    const on = (name, fn) => this.canvas.addEventListener(name, fn, name === "wheel" ? { passive: false } : undefined);
+    on("pointerdown", (e) => this.onDown(e));
+    on("pointermove", (e) => this.onMove(e));
+    on("pointerup", (e) => this.onUp(e));
+    on("pointercancel", (e) => this.onUp(e, true));
+    on("pointerleave", (e) => {
+      if (e.pointerType === "mouse" && !this.drag && !this.pointers.size) this.hoverAt(null);
     });
-    this.canvas.addEventListener("pointerleave", (e) => {
-      if (e.pointerType === "mouse") this.hoverAt(null);
-    });
+    on("wheel", (e) => this.onWheel(e));
+    on("dblclick", () => this.reset());
+    // the middle button pans: no autoscroll, and no paste on Linux
+    for (const name of ["mousedown", "auxclick"]) on(name, (e) => e.button === 1 && e.preventDefault());
   }
 
-  /// Show `data` (a SnippetData, or null)
-  setData(data) {
+  /// Show `data` (a SnippetData, or null), the time selected [t0, t1]
+  setData(data, t0 = data?.t0, t1 = data?.t1) {
     this.data = data;
     this.tape = null;
+    this.drag = null;
+    this.pointers.clear();
+    this.pinch = null;
+    this.canvas.style.cursor = "crosshair";
+    if (data) {
+      this.home = [t0, t1];
+      this.t0 = t0;
+      this.t1 = t1;
+    }
     if (this.hoverT !== null) {
       this.hoverT = null;
       this.onHover(null);
     }
     this.request(true);
+  }
+
+  /// Show `data`, the same stream's over another range, with the view as it is
+  replaceData(data) {
+    this.data = data;
+    this.request(true);
+  }
+
+  /// Whether the view is not the time selected
+  get zoomed() {
+    return this.t0 !== this.home[0] || this.t1 !== this.home[1];
+  }
+
+  /// View [t0, t1]
+  setView(t0, t1) {
+    if (!this.data || (t0 === this.t0 && t1 === this.t1)) return;
+    this.t0 = t0;
+    this.t1 = t1;
+    this.request();
+    this.onView(t0, t1);
+    if (this.hoverT !== null) this.hoverAt(this.hoverPoint); // another time is under the pointer
+  }
+
+  /// Back to the time selected
+  reset() {
+    this.cancelDrag();
+    this.setView(...this.home);
+  }
+
+  /// Move the view by ms, within the limits
+  panBy(ms) {
+    this.setView(...fitRange(this.t0 + ms, this.t1 + ms, ...this.limits(), this.minSpan()));
+  }
+
+  /// Zoom about time t; a factor below 1 zooms in
+  zoomAbout(t, factor) {
+    this.setView(...zoomRange(this.t0, this.t1, t, factor, ...this.limits(), this.minSpan()));
+  }
+
+  minSpan() {
+    return Math.min(MIN_SPAN_MS, this.home[1] - this.home[0]);
+  }
+
+  /// Give up a zoom being dragged, as Esc does; true when there was one
+  cancelDrag() {
+    if (!this.drag) return false;
+    this.drag = null;
+    this.hoverAt(null);
+    this.request(true);
+    return true;
+  }
+
+  /// The time at event e, or null outside the plot; `clamp`: the nearest in it
+  timeAt(e, clamp = false) {
+    const g = this.layout();
+    let px = e.clientX - this.canvas.getBoundingClientRect().left - g.x;
+    if (clamp) px = Math.max(0, Math.min(g.w, px));
+    return px >= 0 && px <= g.w ? this.t0 + (px / g.w) * (this.t1 - this.t0) : null;
+  }
+
+  msPerPx() {
+    return (this.t1 - this.t0) / this.layout().w;
+  }
+
+  onDown(e) {
+    if (!this.data) return;
+    const touch = e.pointerType === "touch";
+    const pan = !touch && (e.button === 1 || (e.button === 0 && e.shiftKey));
+    if (!touch && e.button !== 0 && !pan) return;
+    const t = this.timeAt(e);
+    if (t === null) {
+      if (touch) this.hoverAt(null);
+      return;
+    }
+    e.preventDefault();
+    if (this.pointers.size >= 2 || (!touch && (this.drag || this.pointers.size))) return;
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch (_) {
+      // a pointer the browser no longer tracks: go on without capture
+    }
+    if (pan || this.drag || this.pointers.size) {
+      // a second finger turns the first one's drag into a pinch
+      const d = this.drag;
+      if (d) {
+        this.cancelDrag();
+        this.pointers.set(d.id, { x: d.toX });
+      }
+      this.pointers.set(e.pointerId, { x: e.clientX });
+      this.lastTap = null;
+      this.hoverAt(null);
+      if (pan) this.canvas.style.cursor = "grabbing";
+      return;
+    }
+    this.drag = { id: e.pointerId, x: e.clientX, toX: e.clientX, t, to: t, moved: false };
+    this.hoverAt(e);
+  }
+
+  onMove(e) {
+    const p = this.pointers.get(e.pointerId);
+    if (p) {
+      this.panTo(e, p);
+      return;
+    }
+    const d = this.drag;
+    if (d?.id === e.pointerId) {
+      d.toX = e.clientX;
+      if (Math.abs(e.clientX - d.x) >= DRAG_PX) d.moved = true;
+      if (d.moved) {
+        d.to = this.timeAt(e, true);
+        this.request(true);
+      }
+      this.hoverAt(e);
+    } else if (e.pointerType === "mouse" && !this.pointers.size) this.hoverAt(e);
+  }
+
+  onUp(e, cancelled = false) {
+    if (this.pointers.delete(e.pointerId)) {
+      this.pinch = null;
+      if (!this.pointers.size) this.canvas.style.cursor = "crosshair";
+      return;
+    }
+    const d = this.drag;
+    if (d?.id !== e.pointerId) return;
+    if (cancelled) {
+      this.cancelDrag();
+      return;
+    }
+    this.drag = null;
+    this.request(true);
+    if (d.moved) {
+      this.lastTap = null;
+      const [a, b] = [Math.min(d.t, d.to), Math.max(d.t, d.to)];
+      if (b > a) this.setView(...fitRange(a, b, ...this.limits(), this.minSpan()));
+      this.hoverAt(e.pointerType === "mouse" ? e : null);
+    } else if (e.pointerType === "touch") {
+      // not every browser sends dblclick for two taps
+      const tap = this.lastTap;
+      this.lastTap = { at: e.timeStamp, x: e.clientX, y: e.clientY };
+      if (tap && e.timeStamp - tap.at < DOUBLE_MS && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 30) {
+        this.lastTap = null;
+        this.reset();
+      }
+    }
+  }
+
+  /// One pointer pans; two pinch to zoom about their midpoint
+  panTo(e, p) {
+    const dx = e.clientX - p.x;
+    p.x = e.clientX;
+    if (this.pointers.size === 1) {
+      this.panBy(-dx * this.msPerPx());
+      return;
+    }
+    const [a, b] = [...this.pointers.values()];
+    const dist = Math.max(10, Math.abs(a.x - b.x));
+    const mid = (a.x + b.x) / 2;
+    if (this.pinch) {
+      this.zoomAbout(this.timeAt({ clientX: this.pinch.mid }, true), this.pinch.dist / dist);
+      this.panBy((this.pinch.mid - mid) * this.msPerPx());
+    }
+    this.pinch = { dist, mid };
+  }
+
+  onWheel(e) {
+    if (!this.data) return;
+    const t = this.timeAt(e);
+    if (t === null) return;
+    e.preventDefault();
+    if (this.drag || this.pointers.size) return;
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    if (!dy) return;
+    this.zoomAbout(t, Math.exp(dy * 0.002));
   }
 
   /// Mark predicted phase arrivals: [{ms, phase ("P" or "S"), text}], the
@@ -918,16 +1177,38 @@ export class Snippet {
     this.request(true);
   }
 
-  /// The spectrogram of the samples as recorded, whatever the filter; made
-  /// again when they change (history can come in under live records)
+  /// The spectrogram of the samples as recorded, whatever the filter, over
+  /// the time viewed.  When that or the samples change (history can come in
+  /// under live records) it is made again shortly after, not at every step of
+  /// a zoom or pan; the latest is drawn meanwhile.
   spectrogram() {
     const d = this.data;
-    if (this.tape?.data !== d || this.tape.version !== d.version) {
-      const tape = new SpectrogramTape(d.t1 - d.t0, SNIP_STEP);
-      for (const c of d.chunks) tape.feed(c);
-      this.tape = { data: d, version: d.version, tape };
+    const p = this.tape;
+    if (!p) this.makeTape();
+    else if ((p.data !== d || p.version !== d.version || p.t0 !== this.t0 || p.t1 !== this.t1) && !this.tapeTimer) {
+      this.tapeTimer = setTimeout(() => {
+        this.tapeTimer = null;
+        if (!this.data || !this.spectro) return;
+        this.makeTape();
+        this.request(true);
+      }, TAPE_MS);
     }
     return this.tape.tape;
+  }
+
+  makeTape() {
+    const { data, t0, t1 } = this;
+    const tape = new SpectrogramTape(t1 - t0, SNIP_STEP);
+    for (const c of data.chunks) {
+      if (tape.sr !== c.rate) tape.init(c.rate);
+      // half an FFT more at each end, for columns up to the edges
+      const pad = tape.n / 2;
+      const dt = 1000 / c.rate;
+      const a = Math.max(0, Math.floor((t0 - c.startMs) / dt - pad));
+      const b = Math.min(c.samples.length, Math.ceil((t1 - c.startMs) / dt + pad) + 1);
+      if (a < b) tape.feed({ startMs: c.startMs + a * dt, rate: c.rate, samples: c.samples.subarray(a, b) });
+    }
+    this.tape = { data, version: data.version, t0, t1, tape };
   }
 
   readColors() {
@@ -976,12 +1257,11 @@ export class Snippet {
     let x = 0;
     let y = null;
     if (e && this.data) {
-      const g = this.layout();
       const box = this.canvas.getBoundingClientRect();
+      this.hoverPoint = { clientX: e.clientX, clientY: e.clientY };
       x = e.clientX - box.left;
       y = e.clientY - box.top;
-      const px = x - g.x;
-      if (px >= 0 && px <= g.w) t = this.data.t0 + (px / g.w) * (this.data.t1 - this.data.t0);
+      t = this.timeAt(e, !!this.drag?.moved);
     }
     if (t === this.hoverT && (t === null || y === this.hoverY)) return;
     this.hoverT = t;
@@ -992,9 +1272,11 @@ export class Snippet {
       return;
     }
     const s = this.data.valueAt(t, this.filter);
-    const near = (MARKER_HIT * (this.data.t1 - this.data.t0)) / this.layout().w;
+    const near = MARKER_HIT * this.msPerPx();
     const value = s && Math.abs(s.t - t) <= near ? s.value : null;
-    this.onHover({ t, value, marks: marksNear(this.marks, t, near), x, y });
+    const d = this.drag;
+    const range = d?.moved ? [Math.min(d.t, d.to), Math.max(d.t, d.to)] : null;
+    this.onHover({ t, value, marks: marksNear(this.marks, t, near), x, y, range });
   }
 
   draw() {
@@ -1006,7 +1288,7 @@ export class Snippet {
     const g = this.layout();
     const bw = Math.round(g.W * dpr);
     const bh = Math.round(g.H * dpr);
-    const key = `${bw} ${bh} ${d.t0} ${d.t1} ${d.version} ${this.hoverT} ${this.markVersion} ${this.filter?.id} ${this.spectro}`;
+    const key = `${bw} ${bh} ${this.t0} ${this.t1} ${d.version} ${this.hoverT} ${this.markVersion} ${this.filter?.id} ${this.spectro}`;
     if (key === this.drawn) return;
     this.drawn = key;
     if (c.width !== bw || c.height !== bh) {
@@ -1019,7 +1301,7 @@ export class Snippet {
     ctx.scale(dpr, dpr);
     ctx.font = FONT;
     ctx.lineWidth = 1;
-    const { t0, t1 } = d;
+    const { t0, t1 } = this;
     const chunks = d.view(this.filter);
     // the range of the samples shown
     let lo = Infinity;
@@ -1159,6 +1441,12 @@ export class Snippet {
     if (!Number.isNaN(px)) emit();
     ctx.stroke();
     ctx.restore();
+    // the stretch being dragged, to zoom to
+    if (this.drag?.moved) {
+      const a = x(Math.min(this.drag.t, this.drag.to));
+      ctx.fillStyle = SELECT_COLOR;
+      ctx.fillRect(a, g.y, x(Math.max(this.drag.t, this.drag.to)) - a, g.foot - g.y);
+    }
     // the crosshair, and the sample under it
     if (this.hoverT !== null) {
       const xx = Math.round(x(this.hoverT)) + 0.5;
@@ -1181,9 +1469,9 @@ export class Snippet {
     const d = this.data;
     const tape = this.spectrogram();
     const box = { x: g.x, y: g.specY, w: g.w, h: g.specH };
-    drawSpectrogram(ctx, tape, this.colors, box, d.t0, d.t1);
+    drawSpectrogram(ctx, tape, this.colors, box, this.t0, this.t1);
     if (tape.lo !== undefined && tape.lo !== null) return;
-    if (d.empty) return; // the page says so
+    if (d.emptyIn(this.t0, this.t1)) return; // the page says so
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = this.colors.muted;
@@ -1191,6 +1479,7 @@ export class Snippet {
   }
 
   destroy() {
+    clearTimeout(this.tapeTimer);
     if (this.raf) cancelAnimationFrame(this.raf);
     this.resizer.disconnect();
     this.canvas.remove();

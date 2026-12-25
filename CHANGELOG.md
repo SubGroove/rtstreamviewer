@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   goes back.
 - A closer look on the Waveforms view, as on a helicorder: click a trace for two minutes
   around that time, or drag along it for up to an hour.
+- The closer look zooms and pans: drag along it to zoom to that time, or use the mouse
+  wheel or a pinch; drag with the middle button, Shift or two fingers to pan; double-click
+  or press `r` to go back to the time selected. From a helicorder it reaches any time the
+  helicorder shows, asking the server for more as needed; from a trace, the data held.
 - **Spectrogram**, in the closer look, shows a spectrogram below the waveform.
 - The settings show how long ago the earthquakes for **Phase arrivals** were last
   received, with a **Refresh** button to ask for them again now.

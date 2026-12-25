@@ -1768,8 +1768,9 @@ function rangeLabel(t0, t1) {
   return `${rangeText(t0, t1)} · ${spanText(t1 - t0)}`;
 }
 
-/// A duration as "45 s", "2 min" or "3 min 20 s"
+/// A duration as "2.5 s", "45 s", "2 min" or "3 min 20 s"
 function spanText(ms) {
+  if (ms < 9950) return `${+(ms / 1000).toFixed(1)} s`;
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s} s`;
   return s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} min`;
@@ -1925,9 +1926,10 @@ class Viewer {
     this.nextHistory = 1;
     this.heli = null; // the Helicorder drawing the shown tab
     this.zoomDialog = null; // the popup for a closer look
+    this.zoomTimer = null; // to load what its view moved to
     this.snippet = null; // the Snippet in it
     this.zoomSpectro = false; // its spectrogram, kept from one popup to the next
-    this.zoom = null; // the time selected on a trace or the helicorder: {key, t0, t1, data, history, error}
+    this.zoom = null; // the time selected on a trace or the helicorder: {key, t0, t1, view, data, missing, history, error}
     this.head = $("viewhead"); // the traces' bar and history progress
     this.running = false;
     this.userPaused = false;
@@ -2367,7 +2369,7 @@ class Viewer {
       // a popup opened meanwhile took no history coming in under live data:
       // it is filled again from what the traces now hold
       const z = this.zoom;
-      if (z) this.openZoom(z.key, z.t0, z.t1, false);
+      if (z) this.loadZoom(z.data.t0, z.data.t1);
     }
     this.showState();
     this.layout();
@@ -2890,15 +2892,20 @@ class Viewer {
       onHover: (h) => {
         const text = !h
           ? ""
+          : h.range ? rangeLabel(...h.range)
           : timeText(h.t, 23) +
             (h.value === null ? "" : ` · ${Number.isInteger(h.value) ? h.value : h.value.toPrecision(6)}`);
         readout.textContent = readoutText(text);
         showMarkTip(zoomTip, h);
       },
+      limits: () => this.zoomLimits(),
+      onView: (t0, t1) => this.zoomMoved(t0, t1),
     });
     const step = (dir) => {
       const z = this.zoom;
-      if (z) this.openZoom(z.key, z.t0 + dir * (z.t1 - z.t0), z.t1 + dir * (z.t1 - z.t0), false);
+      // zoomed or panned, the view moves; the time selected stays, to go back to
+      if (z && this.snippet.zoomed) this.snippet.panBy(dir * (z.view[1] - z.view[0]));
+      else if (z) this.openZoom(z.key, z.t0 + dir * (z.t1 - z.t0), z.t1 + dir * (z.t1 - z.t0), false);
     };
     dialog.querySelector(".prev").onclick = () => step(-1);
     dialog.querySelector(".next").onclick = () => step(1);
@@ -2928,30 +2935,13 @@ class Viewer {
   /// records routed here), then live records as they come.  `place`: put
   /// the popup where it leaves the selection in view
   openZoom(key, t0, t1, place = true) {
-    this.endZoomHistory();
-    const feed = this.feedOf(key);
-    const segs = this.plot?.traces.get(key)?.data.segments() || [];
-    // samples from here on come with the traces' and the live records
-    const held = segs.length ? segs[0].startMs : feed?.ready ? feed.startMs : Infinity;
-    const split = Math.min(t1, Math.max(t0, held));
-    const data = new SnippetData(t0, t1, split);
-    for (const c of segs) data.append(c.startMs, c.rate, c.samples);
-    this.zoom = { key, t0, t1, data, history: null, error: "" };
-    if (split > t0) {
-      const id = idOf(key);
-      const label = labelOf(id);
-      if (!this.running || !feed?.ready) this.zoom.error = "Not connected to the server";
-      else if (label && feed.version === 3) this.zoom.error = "A labeled stream can't be asked for over SeedLink v3";
-      else {
-        const n = this.nextHistory++;
-        this.zoom.history = { id: n, lastProgress: Date.now() };
-        feed.history(n, label, [baseId(id)], t0, split);
-      }
-    }
-    if (state.tab) this.heli?.setSelection([t0, t1]);
-    else this.plot?.setSelection(key, [t0, t1]);
-    this.snippet?.setData(data);
+    this.stopZoomHistory();
+    clearTimeout(this.zoomTimer);
+    this.zoom = { key, t0, t1, view: [t0, t1], data: null, missing: [], history: null, error: "" };
+    this.loadZoom(t0, t1);
+    this.snippet?.setData(this.zoom.data, t0, t1);
     this.snippet?.setMarkers(this.phaseMarks(key));
+    this.selectZoom();
     const dialog = this.zoomDialog;
     if (dialog && !dialog.open) {
       // the filter of the view shown, each time it opens; changed here, it holds
@@ -2965,11 +2955,99 @@ class Viewer {
     if (dialog && place) this.placeZoom();
   }
 
+  /// Fill the popup's samples for [t0, t1], whatever it views of them: those of
+  /// `old` (a SnippetData fully loaded, or null), the traces', and the rest from
+  /// the server
+  loadZoom(t0, t1, old = null) {
+    this.stopZoomHistory();
+    const z = this.zoom;
+    const feed = this.feedOf(z.key);
+    const segs = this.plot?.traces.get(z.key)?.data.segments() || [];
+    // samples from here on come with the traces' and the live records
+    const held = segs.length ? segs[0].startMs : feed?.ready ? feed.startMs : Infinity;
+    const split = Math.min(t1, Math.max(t0, held));
+    z.data = new SnippetData(t0, t1, split);
+    z.error = "";
+    z.missing = old ? z.data.absorb(old) : split > t0 ? [[t0, split]] : [];
+    for (const c of segs) z.data.append(c.startMs, c.rate, c.samples);
+    this.snippet?.replaceData(z.data);
+    this.fetchZoom();
+    this.renderZoom();
+  }
+
+  /// Ask the server for the next stretch the popup's samples lack
+  fetchZoom() {
+    const z = this.zoom;
+    if (z.history || !z.missing.length) return;
+    const feed = this.feedOf(z.key);
+    const id = idOf(z.key);
+    const label = labelOf(id);
+    if (!this.running || !feed?.ready) z.error = "Not connected to the server";
+    else if (label && feed.version === 3) z.error = "A labeled stream can't be asked for over SeedLink v3";
+    if (z.error) {
+      z.missing = [];
+      return;
+    }
+    const [from, to] = z.missing.shift();
+    z.data.beginHistory(from, to);
+    const n = this.nextHistory++;
+    z.history = { id: n, lastProgress: Date.now() };
+    feed.history(n, label, [baseId(id)], from, to);
+  }
+
+  /// The times the popup's view is kept within: what the helicorder shows, or
+  /// what the trace holds, and the time selected
+  zoomLimits() {
+    const z = this.zoom;
+    const now = Date.now();
+    const first = state.tab
+      ? lineLayout(this.heliSpanMs, this.heliLineMs, now).first
+      : Math.min(z.data.t0, this.plot?.traces.get(z.key)?.data.segments()[0]?.startMs ?? Infinity);
+    return [Math.min(z.t0, first), Math.max(z.t1, now)];
+  }
+
+  /// The popup was zoomed or panned: samples it lacks are loaded once it rests
+  zoomMoved(t0, t1) {
+    this.zoom.view = [t0, t1];
+    this.selectZoom();
+    this.renderZoom();
+    clearTimeout(this.zoomTimer);
+    this.zoomTimer = setTimeout(() => this.fillZoom(), ZOOM_REST_MS);
+  }
+
+  /// Load what the popup views beyond its samples, and half as much again to
+  /// either side.  Samples far from the view are dropped, so that panning over
+  /// a day does not collect it all.
+  fillZoom() {
+    const z = this.zoom;
+    if (!z) return;
+    const [a, b] = z.view;
+    const d = z.data;
+    if (a >= d.t0 && b <= d.t1) return;
+    const apart = a >= d.t1 || b <= d.t0;
+    if (z.history && !apart) return; // looked at again when that is in
+    const pad = (b - a) / 2;
+    let from = Math.min(a, Math.max(this.zoomLimits()[0], a - pad));
+    let to = b + pad;
+    if (!apart) {
+      from = Math.min(from, Math.max(d.t0, a - ZOOM_KEEP_MS));
+      to = Math.max(to, Math.min(d.t1, b + ZOOM_KEEP_MS));
+    }
+    this.loadZoom(from, to, apart ? null : d);
+  }
+
+  /// Shade the time the popup views on the trace or helicorder
+  selectZoom() {
+    const { key, view } = this.zoom;
+    if (state.tab) this.heli?.setSelection(view);
+    else this.plot?.setSelection(key, view);
+  }
+
   /// Over the view's top half when the selection is in its bottom half, and
   /// the other way round
   placeZoom() {
     const dialog = this.zoomDialog;
-    const { key, t0, t1 } = this.zoom;
+    const { key, view: [t0, t1] } = this.zoom;
     let box;
     let ys;
     if (state.tab) {
@@ -3001,19 +3079,28 @@ class Viewer {
     this.renderZoom();
   }
 
-  /// Stop asking the server for the selection's data (done, stalled or closed)
-  endZoomHistory() {
+  /// Stop asking the server for the popup's data
+  stopZoomHistory() {
     const z = this.zoom;
     if (!z?.history) return;
     this.feedOf(z.key)?.post({ type: "history-stop", id: z.history.id });
     z.history = null;
+  }
+
+  /// A stretch asked for is in, or no more of it is coming: go on to the next
+  endZoomHistory() {
+    if (!this.zoom?.history) return;
+    this.stopZoomHistory();
+    this.fetchZoom();
+    this.fillZoom();
     this.renderZoom();
   }
 
   /// Close the popup, dropping its samples
   closeZoom() {
     if (!this.zoom) return;
-    this.endZoomHistory();
+    this.stopZoomHistory();
+    clearTimeout(this.zoomTimer);
     this.zoom = null;
     this.heli?.setSelection(null);
     this.plot?.setSelection(null, null);
@@ -3026,14 +3113,17 @@ class Viewer {
     const z = this.zoom;
     const dialog = this.zoomDialog;
     if (!z || !dialog) return;
-    dialog.querySelector(".range").textContent = `${spanText(z.t1 - z.t0)} window`;
+    const [t0, t1] = z.view;
+    dialog.querySelector(".range").textContent = `${spanText(t1 - t0)} window`;
     dialog.querySelector(".title").textContent = traceTitle(z.key);
-    dialog.querySelector(".next").disabled = z.t1 >= Date.now();
+    const zoomed = this.snippet.zoomed;
+    dialog.querySelector(".prev").disabled = zoomed && t0 <= this.zoomLimits()[0];
+    dialog.querySelector(".next").disabled = t1 >= Date.now() || (zoomed && t1 >= this.zoomLimits()[1]);
     const status = dialog.querySelector(".status");
     if (z.history) {
       status.innerHTML = '<span class="spinner"></span> Loading…';
     } else {
-      status.textContent = z.error || (z.data.empty ? "No data in this time" : "");
+      status.textContent = z.error || (z.data.emptyIn(t0, t1) ? "No data in this time" : "");
     }
     this.snippet.request();
   }
@@ -3188,6 +3278,8 @@ class Viewer {
 }
 
 const BACKFILL_STALL_MS = 10000;
+const ZOOM_REST_MS = 200; // a closer look's view at rest this long loads what it lacks
+const ZOOM_KEEP_MS = 36e5; // samples kept to either side of a closer look's view
 const HISTORY_STALL_MS = 20000; // a helicorder's history, without data for this long, is done
 
 /// Progress of loading the window's history after View.  Each stream is
@@ -3786,7 +3878,7 @@ function init() {
         document.exitFullscreen();
         return;
       }
-      if (viewer.heli?.cancelDrag() || viewer.plot?.cancelSelection()) return;
+      if (viewer.snippet?.cancelDrag() || viewer.heli?.cancelDrag() || viewer.plot?.cancelSelection()) return;
       if (viewer.zoom) {
         viewer.closeZoom();
       } else if (!$("cardmenu").hidden) {
@@ -3799,13 +3891,15 @@ function init() {
       } else if (narrow()) setSide(false);
       return;
     }
-    // [ shows or hides the panel, ] the settings and f the full screen, unless typing
+    // [ shows or hides the panel, ] the settings, f the full
+    // screen and r resets a closer look's zoom, unless typing
     const t = ev.target;
     const typing = t instanceof HTMLElement && !["range", "checkbox", "radio"].includes(t.type) && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName));
     if (typing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.key === "f" || ev.key === "F") {
       if (!ev.repeat) toggleFull();
-    } else if (ev.key === "[") {
+    } else if ((ev.key === "r" || ev.key === "R") && viewer.zoom) viewer.snippet.reset();
+    else if (ev.key === "[") {
       if (!document.fullscreenElement) setSide(!sideOpen());
     } else if (ev.key === "]") setSettings(!$("settings").classList.contains("on"));
     else if (ev.key === "?") openHelp();

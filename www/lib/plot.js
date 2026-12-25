@@ -36,11 +36,11 @@ import { Points, TraceData, columnMs } from "./trace.js";
 const MARGIN_L = 64; // CSS px, amplitude labels
 const MARGIN_R = 36; // CSS px, room for the page's buttons beside each trace
 const AXIS_H = 32;
-const MIN_SPAN_MS = 1000;
+export const MIN_SPAN_MS = 1000;
 const HOLD_MS = 350; // touch and hold for the readout
 const CLICK_MS = 120e3; // a click selects this much time, centred on it
-const SELECT_MAX_MS = 36e5; // the most a drag selects
-const DOUBLE_MS = 300; // while paused a click waits this long: a double-click goes live
+export const SELECT_MAX_MS = 36e5; // the most a drag selects
+export const DOUBLE_MS = 300; // while paused a click waits this long: a double-click goes live
 export const DRAG_PX = 5; // a press moving less than this is a click
 export const SELECT_COLOR = "rgba(31, 111, 235, .16)"; // --heli-select
 const MEAN_HOLD = 0.05; // mean kept while within this fraction of the scale

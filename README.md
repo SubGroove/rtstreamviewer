@@ -231,7 +231,13 @@ make a site palette the default without listing it first, set `colors` in
   is asked of the server ("Loading…"). The panel opens with the view's filter; its own
   **Filter** and slider change what it shows at once, while it stays open, without changing the
   view. **Spectrogram** adds a spectrogram below the waveform, on the same time axis, and
-  stays on for the next closer look until the page is reloaded. Esc, **✕** or a press
+  stays on for the next closer look until the page is reloaded.
+  Drag along the panel's plot to zoom to that time, or zoom about the pointer with the mouse
+  wheel or a pinch, from a second to an hour. Drag with the middle mouse button, or with
+  Shift held or two fingers, to pan. A double-click (or double tap) or the `r` key goes back
+  to the time selected, and Esc gives up a drag. The shading on the trace follows the time
+  shown. The view can move over the data the trace holds (1.5 Time ranges).
+  While zoomed or panned, **◀** and **▶** move the view within the same limits. Esc, **✕** or a press
   elsewhere closes it. [Helicorders](#helicorders) open the same panel.
 - **Full screen.** The `f` key fills the screen with the traces alone, or the helicorder
   shown, hiding the controls around them; at Plot height Auto the traces grow to fill it.
@@ -326,7 +332,8 @@ typical line fills its spacing; a large event is clipped two lines either side.
 - **A closer look.** Click a line to see two minutes around that time at full
   resolution, or drag along the lines to choose the stretch of time (up to an hour).
   The selection is shaded on the lines and opens in the same panel as on the traces
-  ([above](#use)), with the helicorder's filter.
+  ([above](#use)), with the helicorder's filter. There, zooming out and panning reach any
+  time the helicorder shows, up to an hour at once, and what is missing is asked of the server.
 - The **Waveforms** tab stays at the left while the helicorder tabs scroll sideways,
   and the arrow keys move between the tabs. The helicorders open are kept with the view.
 

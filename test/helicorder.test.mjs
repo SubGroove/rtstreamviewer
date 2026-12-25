@@ -1,7 +1,7 @@
 // The helicorder's envelope and line layout
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HeliData, SnippetData, heliColumnMs, lineLayout } from "../www/lib/helicorder.js";
+import { HeliData, SnippetData, fitRange, heliColumnMs, lineLayout, zoomRange } from "../www/lib/helicorder.js";
 import { selectionRange } from "../www/lib/plot.js";
 
 const HOUR = 3600e3;
@@ -179,4 +179,44 @@ test("a snippet holds each sample of its range once, history and live split", ()
   assert.equal(data.empty, false);
   assert.deepEqual(data.valueAt(at(300) + 20), { t: at(300), value: y[300] });
   assert.equal(new SnippetData(at(0), at(10), at(10)).empty, true);
+});
+
+test("a wider snippet takes over another's samples and asks only for the rest", () => {
+  const rate = 10;
+  const y = signal(1200);
+  const at = (i) => T0 + (i * 1000) / rate;
+  const send = (data, from, to) => {
+    for (let i = 0; i < 1200; i += 100) if (i + 100 > from && i < to) data.appendHistory(at(i), rate, y.slice(i, i + 100));
+  };
+  const old = new SnippetData(at(405), at(655), at(655));
+  send(old, 405, 655);
+  const data = new SnippetData(at(205), at(1000), at(850));
+  const missing = data.absorb(old);
+  assert.deepEqual(missing, [[at(205), at(405)], [at(655), at(850)]]);
+  data.append(at(800), rate, y.slice(800, 1200));
+  for (const [from, to] of missing) {
+    data.beginHistory(from, to);
+    send(data, (from - T0) / 100, (to - T0) / 100);
+  }
+  const want = [];
+  for (let i = 204; i <= 1001; i++) want.push([at(i), y[i]]);
+  assert.deepEqual(held(data), want);
+  assert.equal(data.emptyIn(at(300), at(310)), false);
+  assert.equal(data.emptyIn(at(1100), at(1110)), true);
+  // apart from it: nothing to take over
+  const far = new SnippetData(at(0), at(100), at(100));
+  assert.deepEqual(far.absorb(old), [[at(0), at(100)]]);
+  assert.equal(far.empty, true);
+});
+
+test("a zoomed view keeps its length and place within the limits", () => {
+  assert.deepEqual(fitRange(10e3, 20e3, 0, 100e3), [10e3, 20e3]);
+  assert.deepEqual(fitRange(-5e3, 5e3, 0, 100e3), [0, 10e3]);
+  assert.deepEqual(fitRange(95e3, 105e3, 0, 100e3), [90e3, 100e3]);
+  assert.deepEqual(fitRange(10e3, 10.2e3, 0, 100e3), [9.6e3, 10.6e3]); // a second at least
+  assert.deepEqual(fitRange(-1e3, 200e3, 0, 100e3), [0, 100e3]);
+  assert.deepEqual(fitRange(0, 5 * HOUR, 0, 24 * HOUR), [2 * HOUR, 3 * HOUR]);
+  // the time under the pointer stays in place
+  assert.deepEqual(zoomRange(0, 100e3, 25e3, 0.5, 0, 100e3), [12.5e3, 62.5e3]);
+  assert.deepEqual(zoomRange(12.5e3, 62.5e3, 25e3, 2, 0, 100e3), [0, 100e3]);
 });

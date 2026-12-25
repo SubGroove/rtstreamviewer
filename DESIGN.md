@@ -469,13 +469,15 @@ ring, repainting only when it moves more than 3 dB. Colours are viridis,
 interpolated from its published anchor colours.
 
 A closer look's spectrogram (`Snippet.setSpectrogram`) is a tape as long as the
-time selected, fed the popup's samples as recorded and made again when they
-change (history can come in under live records). It is drawn below the samples
+time viewed, fed the popup's samples as recorded (and half an FFT to either side
+where held) and made again, at most every 120 ms, when they or the view change
+(history can come in under live records), so a zoom sharpens it. The latest tape is
+drawn meanwhile. It is drawn below the samples
 in the same canvas, over the same time axis, by the function that draws the
 strips (`drawSpectrogram` in `plot.js`). Its columns may be an eighth of the
 FFT apart rather than half: the FFT is at least 64 samples, so 2 minutes of a
 1 Hz stream would otherwise give two or three columns. The first and last half
-FFT of the range stay blank (32 s at 1 Hz), and a range with less than an FFT
+FFT of the samples held stay blank (32 s at 1 Hz), and a range with less than an FFT
 of samples says so.
 
 ## Filtering
@@ -625,12 +627,26 @@ length (`lineLayout`), the newest at the bottom.
   breaking the line), scaled to fit, with a local and UTC time axis
   (`timeStep`, shared with `Plot`) and a crosshair on the nearest sample.
   ◀ and ▶ select the same length before or after (▶ is disabled once it
-  reaches now). Esc, a press outside the popup and the helicorder or traces,
+  reaches now), or move the view when it is zoomed or panned.
+  Esc, a press outside the popup and the helicorder or traces,
   another tab, closing the tab, taking its stream away and stopping all close
   it and stop its request; a new selection replaces what it shows. History
   asked for again under live data (a longer Time range, streams added) does
   not reach a popup opened meanwhile, as `append` skips what is older than its
   latest sample: the popup is filled again from the traces once it is in.
+- **Zooming the closer look.** `Snippet` views part of its data or beyond: a drag zooms
+  to the time it covers, the wheel and a pinch zoom about the pointer, and the middle
+  button, Shift or two fingers pan (Shift as on the traces, and for mice without a
+  middle button). The amplitude is scaled to the samples in view. A double-click, a
+  double tap or `r` returns to the time selected, which zooming does not change; the
+  shading on the trace or helicorder follows the view. The view is 1 s to 1 h long
+  (`fitRange`), as a day of raw samples would be slow to filter and draw, and is kept
+  within `zoomLimits`: on a helicorder all it shows, up to now; on a trace what it
+  holds, so that no more is asked of the server. Once the view has rested 200 ms
+  outside the samples loaded (`fillZoom`), a new `SnippetData` over it and half its length
+  to either side takes over the samples already there (`absorb`), and only the
+  stretches missing are asked for, one after the other. Samples over an hour from the
+  view are dropped then.
 - **Selecting on the traces** (`Plot.press`). A click or drag selects as on a
   helicorder (`selectionRange`), on one trace, live or paused. The time pressed
   is fixed when the pointer goes down, and the other end follows the pointer

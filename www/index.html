@@ -972,7 +972,12 @@
           pointer. <b>◀</b> and <b>▶</b> step by the length shown. The panel opens with the
           view's filter, and its own <b>Filter</b> and slider change only what it shows.
           <b>Spectrogram</b> adds a spectrogram below the waveform, always of the recorded
-          data. Esc, <b>✕</b> or a press elsewhere closes it.</li>
+          data. Drag along the panel's plot to zoom to that time, or use the mouse wheel or a
+          pinch, from a second to an hour; drag with the middle button, Shift or two fingers
+          to pan. A double-click, a double tap or <kbd>r</kbd> goes back to the time selected,
+          and Esc gives up a drag. The shading follows the time shown. The view can move over the data the
+          trace holds, and while it is zoomed or panned <b>◀</b> and <b>▶</b> move it, too.
+          Esc, <b>✕</b> or a press elsewhere closes it.</li>
       </ul>
       <p>Two buttons to the right of each trace toggle its own <b>spectrogram</b> (a
         small heat map) and open its <b>helicorder</b> (two lines of trace).</p>
@@ -1013,7 +1018,9 @@
           fit its spacing.</li>
         <li><b>A closer look:</b> click a line to see two minutes around that time at full
           resolution, or drag along the lines to choose up to an hour. The selection opens
-          in the same panel as on the <a href="#help-closer">traces</a>.</li>
+          in the same panel as on the <a href="#help-closer">traces</a>. Zooming out and
+          panning there reach any time the helicorder shows, up to an hour at once, loading
+          more as needed.</li>
       </ul>
     </section>
 
@@ -1100,14 +1107,19 @@
         <dt><kbd>?</kbd></dt><dd>Open this help</dd>
         <dt><kbd>f</kbd></dt><dd>Fill the screen with the view shown, the traces or a
           helicorder, or go back</dd>
+        <dt><kbd>r</kbd></dt><dd>Reset a closer look's zoom to the time selected</dd>
         <dt><kbd>Esc</kbd></dt><dd>Leave full screen, or close what is open: this help, a closer look, a
           menu, the settings, or the panel on a phone</dd>
         <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Move between the tabs, when a tab has
           focus</dd>
         <dt>Click, drag</dt><dd>A closer look at that time, on a trace or a helicorder</dd>
-        <dt><kbd>Shift</kbd> and drag, or two fingers</dt><dd>Pan the paused traces</dd>
-        <dt>Wheel, pinch</dt><dd>Zoom the paused traces</dd>
-        <dt>Double-click</dt><dd>Return the paused traces to live</dd>
+        <dt><kbd>Shift</kbd> and drag, or two fingers</dt><dd>Pan the paused traces or a
+          closer look</dd>
+        <dt>Middle button and drag</dt><dd>Pan a closer look</dd>
+        <dt>Drag in a closer look</dt><dd>Zoom to that time</dd>
+        <dt>Wheel, pinch</dt><dd>Zoom the paused traces or a closer look</dd>
+        <dt>Double-click</dt><dd>Return the paused traces to live, or a closer look to the
+          time selected</dd>
         <dt>Touch and hold</dt><dd>The readout, or a phase mark's event, on a touch screen</dd>
       </dl>
       <p>On touch screens the list's rows and the buttons are larger.</p>
