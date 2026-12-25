@@ -295,6 +295,12 @@ The settings change at once, without reconnecting.
 - **Help and documentation**, near the bottom (or the `?` key), opens a description of
   every feature, section by section, with a list of the keys. Esc, **✕** or a press
   outside it closes it.
+- **Log SeedLink to the browser console** (off by default), near the bottom, is for finding
+  connection problems. It logs the connections to the servers, the commands sent (`>`) and
+  the replies (`<`), and the disconnections to the browser's developer console. Of the
+  data it logs only how many packets each connection received, every 10 seconds.
+  Passwords and tokens are masked. It acts at once; reload the page to log from the first
+  connection.
 - **Reset viewer to defaults**, at the bottom, forgets the changes this tab kept and starts again
   from the [defaults](#defaults).
 
@@ -435,6 +441,7 @@ parameters. A link with parameters replaces the view the tab kept.
 | `colors`        | trace palette: `classic` (the default), `ink`, `yellow-blue`, `viridis`  |
 | `onecolor`      | `0` for the traces to take the palette's colours in turn                 |
 | `openstations`  | a stream list of fewer stations shows their channels; `5` by default, `0` for never |
+| `debug`         | `1` to log the exchanges with the SeedLink servers to the browser console |
 | `favicon`       | image URL for the browser tab, relative to the page; empty for none      |
 | `icon`          | image URL for the header's icon; `favicon` when absent, empty for none   |
 

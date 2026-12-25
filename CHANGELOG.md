@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Log SeedLink to the browser console**, near the bottom of the settings (`debug` in a link
+  or `defaults.toml`), logs connections, the commands sent and their replies, the
+  packets received every 10 seconds, and disconnections, with passwords and tokens masked.
+
 ### Changed
 
 - With the settings open, a press on the traces or a helicorder only closes them: it no

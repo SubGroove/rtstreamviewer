@@ -1,5 +1,5 @@
 // SeedLink framing over a byte stream, and the commands sessions send
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as mseed from "../www/lib/mseed.js";
@@ -633,4 +633,116 @@ test("reconnect opens a new connection at once, resuming", async () => {
   }
   assert.ok(second.sent.includes("DATA 4"), second.sent.join(" | "));
   session.stop();
+});
+
+/// Answer a socket's commands with `answer(command)` until END is sent
+async function answerAll(ws, answer = () => "OK") {
+  for (let answered = 0, n = 0; n < 50 && !ws.sent.includes("END"); n++) {
+    await tick();
+    while (answered < ws.sent.length && ws.sent[answered] !== "END") ws.reply(answer(ws.sent[answered++]));
+  }
+  await tick();
+}
+
+test("a session logs its connections, commands and replies, not data or credentials", async () => {
+  globalThis.WebSocket = FakeSocket;
+  for (const [auth, masked] of [["AUTH USERPASS me se cret", "AUTH USERPASS ***"], ["AUTH JWT secret", "AUTH JWT ***"]]) {
+    const log = [];
+    const session = new SeedLinkSession({
+      url: "ws://test/seedlink",
+      version: 4,
+      ids: ["XX_A_00_B_H_Z"],
+      auth,
+      mseed,
+      onRecord: () => {},
+      onStatus: () => {},
+      onError: () => {},
+      log: (text) => log.push(text),
+    });
+    session.start(START, Infinity);
+    await tick();
+    const ws = FakeSocket.last;
+    await answerAll(ws);
+    ws.onmessage({ data: seFrame("2", 1, "XX_A", rec2).buffer });
+    ws.reply("ERROR something");
+    ws.onclose({ code: 1006, reason: "" });
+    session.stop();
+    assert.deepEqual(log.map((l) => l.replace(/in \d+\.\d s$/, "in T s")), [
+      "Connecting to ws://test/seedlink (SeedLink4.0)",
+      "Connected (subprotocol SeedLink4.0)",
+      ...["SLPROTO 4.0", masked, "STATION XX_A", "SELECT 00_B_H_Z", "DATA ALL 2026-01-01T00:00:00"].flatMap((c) => [`> ${c}`, "< OK"]),
+      "> END",
+      "< ERROR something",
+      "Closed by server or network (code 1006)",
+      "Received 1 packet (512 bytes) in T s",
+      "Connection closed by server: reconnecting in 1 s",
+    ]);
+  }
+});
+
+test("discovery logs its exchange, masking credentials a reply repeats", async () => {
+  globalThis.WebSocket = FakeSocket;
+  const log = [];
+  const found = discover("ws://test/seedlink", { auth: "AUTH JWT secret", log: (text) => log.push(text) });
+  const failed = assert.rejects(found, /Authentication failed/);
+  await tick();
+  const ws = FakeSocket.last;
+  await tick();
+  ws.reply("SeedLink v4.0 (test) :: SLPROTO:4.0");
+  ws.reply("Test server");
+  await tick();
+  ws.reply("OK");
+  await tick();
+  ws.reply("ERROR ARGUMENTS AUTH JWT secret");
+  await failed;
+  assert.deepEqual(log, [
+    "Connecting to ws://test/seedlink (SeedLink4.0, SeedLink3.1)",
+    "Connected (subprotocol SeedLink4.0)",
+    "> HELLO",
+    "< SeedLink v4.0 (test) :: SLPROTO:4.0",
+    "< Test server",
+    "> SLPROTO 4.0",
+    "< OK",
+    "> AUTH JWT ***",
+    "< ERROR ARGUMENTS AUTH JWT ***",
+    "Failed: Authentication failed: ERROR ARGUMENTS AUTH JWT ***",
+    "> BYE",
+    "Closed by the viewer",
+  ]);
+});
+
+test("a session logs the packets received every 10 s, none included, until it stops", async () => {
+  globalThis.WebSocket = FakeSocket;
+  mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    const log = [];
+    const session = new SeedLinkSession({
+      url: "ws://test/seedlink",
+      version: 4,
+      ids: ["XX_A_00_B_H_Z"],
+      mseed,
+      onRecord: () => {},
+      onStatus: () => {},
+      onError: () => {},
+      log: (text) => log.push(text),
+    });
+    session.start(START, Infinity);
+    await tick();
+    const ws = FakeSocket.last;
+    await answerAll(ws);
+    const from = log.length;
+    ws.onmessage({ data: cat(seFrame("2", 1, "XX_A", rec2), seFrame("2", 2, "XX_A", rec2)).buffer });
+    mock.timers.tick(10000);
+    mock.timers.tick(10000);
+    session.stop();
+    mock.timers.tick(10000);
+    assert.deepEqual(log.slice(from), [
+      "Received 2 packets (1024 bytes) in 10 s",
+      "Received 0 packets (0 bytes) in 10 s",
+      "> BYE",
+      "Closed by the viewer",
+    ]);
+  } finally {
+    mock.timers.reset();
+  }
 });

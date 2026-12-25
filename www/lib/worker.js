@@ -18,12 +18,15 @@
 //   {type: "reconnect"} (the live connections connect again at once,
 //     resuming: the computer slept or the network changed)
 //   {type: "stop"} (everything)
+//   {type: "debug", on} (whether to post log messages; off at first)
 // Worker -> page:
 //   {type: "data", records: [{key, startMs, rate, samples}], packets, bytes}
 //     (sample buffers are transferred; a labeled copy's key ends ":LABEL")
 //   {type: "history", id, records}, then {type: "history-end", id}
 //   {type: "status", label, connected, detail}
 //   {type: "error", text}
+//   {type: "log", timeMs, name, text}
+//     (while debugging: what a connection, by its name, did, sent or received)
 //
 // This file is part of rtstreamviewer.
 //
@@ -61,6 +64,8 @@ const historyPending = new Map(); // id -> records not yet posted
 let packets = 0;
 let bytes = 0;
 let timer = null;
+let debug = false; // post what the connections do
+let nextFill = 1; // names the fills' connections in the log
 let liveRecords = 0; // live records taken, ever: for the wake check
 
 function flush() {
@@ -138,16 +143,19 @@ function watchFills() {
 }
 
 /// A session for one label's streams on the server a message names; `more`:
-/// its callbacks, and endMs for a time window
-function newSession(m, label, ids, more) {
+/// its callbacks, and endMs for a time window; `name`: what the log calls it
+function newSession(m, name, label, ids, more) {
   const { url, version, pipeline, auth, agent } = m;
-  return new SeedLinkSession({ url, version, pipeline, ids, label, auth, agent, mseed, ...more });
+  const log = (text) => {
+    if (debug) postMessage({ type: "log", timeMs: Date.now(), name, text });
+  };
+  return new SeedLinkSession({ url, version, pipeline, ids, label, auth, agent, mseed, log, ...more });
 }
 
 /// The earlier data of streams added to the live ones: a time window, its
 /// records posted as live data (the page skips what it already holds)
 function startFill(m, label, ids, startMs, endMs) {
-  const session = newSession(m, label, ids, {
+  const session = newSession(m, `fill ${nextFill++}`, label, ids, {
     endMs,
     onRecord: (rec, size) => {
       if (fills.has(session)) fills.set(session, Date.now());
@@ -165,7 +173,7 @@ function startFill(m, label, ids, startMs, endMs) {
 /// A live connection for one label's streams, from startMs; lookbackMs as for
 /// SeedLinkSession.start
 function startLive(m, label, ids, lookbackMs) {
-  const session = newSession(m, label, ids, {
+  const session = newSession(m, label ? `live :${label}` : "live", label, ids, {
     onRecord: (rec, size) => queue(rec, label, size),
     onStatus: ({ connected, detail }) => postMessage({ type: "status", label, connected, detail }),
     onError: (text) => postMessage({ type: "error", text }),
@@ -189,6 +197,10 @@ self.onmessage = ({ data: m }) => {
     stop();
     return;
   }
+  if (m.type === "debug") {
+    debug = m.on;
+    return;
+  }
   if (m.type === "history-stop") {
     stopHistory(m.id);
     return;
@@ -203,7 +215,7 @@ self.onmessage = ({ data: m }) => {
   }
   if (m.type === "history") {
     stopHistory(m.id);
-    const session = newSession(m, m.label, m.ids, {
+    const session = newSession(m, `history ${m.id}`, m.label, m.ids, {
       endMs: m.endMs,
       onRecord: (rec, size) => queue(rec, m.label, size, m.id),
       onStatus: () => {},

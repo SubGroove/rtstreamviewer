@@ -28,6 +28,7 @@ const REPLY_TIMEOUT_MS = 15000;
 const PIPELINE = 32; // commands sent ahead of their replies, when allowed
 const RECONNECT_MIN_MS = 1000;
 const RECONNECT_MAX_MS = 15000;
+const TALLY_MS = 10000; // the packets received are counted in the log this often
 const MAX_LINE = 4096;
 const MAX_FRAME = 16 << 20; // a longer frame or record is a corrupt header
 const FUTURE_MS = 60000; // a record ending further ahead of the clock gives no resume point
@@ -342,10 +343,21 @@ export class FrameReader {
 
 // ---------------------------------------------------------------- the socket
 
-/// A WebSocket carrying SeedLink: commands and replies, then frames
+/// `log`, a function taking a line of text, with credentials masked: those of
+/// an AUTH command sent ("> AUTH ..."), or repeated in a reply or an error
+function maskedLog(log) {
+  return (text) => log(text.replace(/((?:^> AUTH\s+\S+|\bAUTH\s+(?:USERPASS|JWT))\s).*/is, "$1***"));
+}
+
+const noLog = () => {};
+
+/// A WebSocket carrying SeedLink: commands and replies, then frames.
+/// `log` is told of the connection, every command and reply, and the text
+/// lines among the data, but not of the data (see maskedLog).
 export class Wire {
-  constructor(ws, version, recordLength) {
+  constructor(ws, version, recordLength, log = noLog) {
     this.ws = ws;
+    this.log = log;
     this.version = version;
     this.reader = new FrameReader(recordLength);
     this.waiters = []; // {kind: "line"|"frame", resolve, reject, timer}
@@ -356,31 +368,43 @@ export class Wire {
       this.reader.push(ev.data);
       this.drain();
     };
-    ws.onclose = () => this.closedBy(new Error("Connection closed by server"));
+    ws.onclose = (ev) => {
+      if (!this.closed) {
+        const reason = ev?.reason ? `, ${ev.reason}` : "";
+        this.log(`Closed by server or network (code ${ev?.code ?? "unknown"}${reason})`);
+      }
+      this.closedBy(new Error("Connection closed by server"));
+    };
     ws.onerror = () => {};
   }
 
   /// Open a WebSocket; `protocols` are the subprotocols offered
-  static open(url, protocols, version, recordLength = null) {
+  static open(url, protocols, version, recordLength = null, log = noLog) {
     return new Promise((resolve, reject) => {
+      log(`Connecting to ${url} (${protocols.join(", ")})`);
       let ws;
       try {
         ws = new WebSocket(url, protocols);
       } catch (e) {
+        log(`Cannot connect: ${e.message}`);
         reject(e);
         return;
       }
       ws.binaryType = "arraybuffer";
       const timer = setTimeout(() => {
+        ws.onerror = null; // closing it is an error too, already told
         ws.close();
+        log(`Cannot connect: no answer in ${REPLY_TIMEOUT_MS / 1000} s`);
         reject(new Error(`Cannot connect to ${url}`));
       }, REPLY_TIMEOUT_MS);
       ws.onopen = () => {
         clearTimeout(timer);
-        resolve(new Wire(ws, version, recordLength));
+        log(`Connected (${ws.protocol ? `subprotocol ${ws.protocol}` : "no subprotocol"})`);
+        resolve(new Wire(ws, version, recordLength, log));
       };
       ws.onerror = () => {
         clearTimeout(timer);
+        log("Cannot connect: the connection failed or was refused");
         reject(new Error(`Cannot connect to ${url}`));
       };
     });
@@ -392,6 +416,7 @@ export class Wire {
   }
 
   send(command) {
+    this.log(`> ${command}`);
     this.ws.send(`${command}\r\n`);
   }
 
@@ -432,14 +457,26 @@ export class Wire {
         if (item === null) return;
         this.waiters.shift();
         clearTimeout(w.timer);
+        this.logItem(item);
         w.resolve(item);
       }
       if (!this.onFrame) return;
-      for (let f; !this.closed && (f = this.reader.takeFrame(this.version)) !== null; ) this.onFrame(f);
+      for (let f; !this.closed && (f = this.reader.takeFrame(this.version)) !== null; ) {
+        if (f.line?.trim()) this.logItem(f);
+        this.onFrame(f);
+      }
     } catch (e) {
+      this.log(`Closing: ${e.message}`);
       this.closedBy(e);
       this.ws.close();
     }
+  }
+
+  /// Log a reply: a line (a string or {line}), or a frame by its size
+  logItem(item) {
+    const line = typeof item === "string" ? item : item.line;
+    if (line !== undefined) this.log(`< ${line}`);
+    else this.log(`< frame${item.format ? ` ${item.format}${item.subformat}` : ""}, ${item.payload.length} bytes`);
   }
 
   closedBy(err) {
@@ -457,10 +494,11 @@ export class Wire {
     this.onclose = null;
     this.closedBy(new Error("Connection closed"));
     try {
-      this.ws.send("BYE\r\n");
+      this.send("BYE");
     } catch (_) {
       // closing anyway
     }
+    this.log("Closed by the viewer");
     this.ws.close();
   }
 }
@@ -484,8 +522,10 @@ function infoDocument(frame) {
 /// (ringserver-nt) reads commands sent before the replies to earlier ones;
 /// C ringserver garbles them over WebSocket.  `auth` is an AUTH command or
 /// null.  Servers offering only v3 are asked for /streams/json over HTTP.
-export async function discover(url, { forceV3 = false, auth = null } = {}) {
-  const wire = await Wire.open(url, ["SeedLink4.0", "SeedLink3.1"], 4);
+/// `log(text)`, when given, is told of the exchange, credentials masked.
+export async function discover(url, { forceV3 = false, auth = null, log: logTo = noLog } = {}) {
+  const log = maskedLog(logTo);
+  const wire = await Wire.open(url, ["SeedLink4.0", "SeedLink3.1"], 4, null, log);
   try {
     wire.send("HELLO");
     const first = await wire.line();
@@ -494,7 +534,7 @@ export async function discover(url, { forceV3 = false, auth = null } = {}) {
     const pipeline = /\(ringserver-nt\//.test(first);
     if (!caps.includes("SLPROTO:4.0") || forceV3) {
       wire.close();
-      return { version: 3, server, organization: server, pipeline, filters: {}, streams: await streamsFromHttp(url) };
+      return { version: 3, server, organization: server, pipeline, filters: {}, streams: await streamsFromHttp(url, log) };
     }
     wire.send("SLPROTO 4.0");
     const ok = await wire.line();
@@ -529,20 +569,23 @@ export async function discover(url, { forceV3 = false, auth = null } = {}) {
     }
     return { version: 4, server, organization, pipeline, filters: doc.filter || {}, streams };
   } catch (e) {
+    log(`Failed: ${e.message}`);
     wire.close();
     throw e;
   }
 }
 
 /// For v3-only servers: /streams/json from the same host
-async function streamsFromHttp(wsUrl) {
+async function streamsFromHttp(wsUrl, log) {
   const u = new URL(wsUrl);
   u.protocol = u.protocol === "wss:" ? "https:" : "http:";
   u.pathname = "/streams/json";
   u.search = "";
   let doc;
+  log(`Requesting ${u}`);
   try {
     const r = await fetch(u);
+    log(`HTTP ${r.status} from ${u}`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     doc = await r.json();
   } catch (e) {
@@ -620,7 +663,10 @@ export function commandsV3({ ids, auth = null, endMs = null }, resumeAt, startMs
 ///
 /// options: {url, version (3|4), pipeline, ids, label, auth, agent, mseed,
 ///           onRecord(record|null, bytes), onStatus({connected, detail}),
-///           onError(text), endMs, onEnd()}
+///           onError(text), endMs, onEnd(), log(text)}
+/// `log`, when given, is told of the connections and the commands and replies
+/// on them, credentials masked, and of the data only how many packets came in
+/// each TALLY_MS, none included, and since the last count when it closes.
 /// With `endMs` it reads a time window: it ends (onEnd) at a record reaching
 /// endMs, at the server's END, or when the server closes the connection
 /// once data has flowed (it ends a window by closing), rather than
@@ -630,6 +676,8 @@ export function commandsV3({ ids, auth = null, endMs = null }, resumeAt, startMs
 export class SeedLinkSession {
   constructor(options) {
     this.o = options;
+    this.log = maskedLog(options.log ?? noLog);
+    this.tally = null; // {packets, bytes, since, timer} while data flows, for the log
     this.wire = null;
     this.timer = null;
     this.running = false;
@@ -652,6 +700,7 @@ export class SeedLinkSession {
   }
 
   stop() {
+    this.endTally();
     this.running = false;
     clearTimeout(this.timer);
     this.timer = null;
@@ -682,6 +731,8 @@ export class SeedLinkSession {
   /// without the socket saying so
   reconnect() {
     if (!this.running) return;
+    this.endTally();
+    this.log("Reconnecting now");
     this.generation += 1;
     clearTimeout(this.timer);
     this.timer = null;
@@ -727,7 +778,7 @@ export class SeedLinkSession {
     this.o.onStatus({ connected: false });
     let wire;
     try {
-      wire = await Wire.open(url, [version === 4 ? "SeedLink4.0" : "SeedLink3.1"], version, mseed.recordLength);
+      wire = await Wire.open(url, [version === 4 ? "SeedLink4.0" : "SeedLink3.1"], version, mseed.recordLength, this.log);
     } catch (e) {
       if (generation === this.generation) this.retry(e);
       return;
@@ -769,6 +820,7 @@ export class SeedLinkSession {
       }
       wire.send("END");
       this.streaming = true;
+      this.startTally();
       wire.stream((f) => {
         if (this.wire === wire) this.onFrame(f);
       });
@@ -782,19 +834,48 @@ export class SeedLinkSession {
     }
   }
 
+  /// Count the packets received, for the log
+  startTally() {
+    this.endTally();
+    const t = { packets: 0, bytes: 0, since: Date.now(), timer: null };
+    t.timer = setInterval(() => {
+      this.logTally(TALLY_MS / 1000);
+      t.packets = t.bytes = 0;
+      t.since = Date.now();
+    }, TALLY_MS);
+    this.tally = t;
+  }
+
+  endTally() {
+    const t = this.tally;
+    if (!t) return;
+    clearInterval(t.timer);
+    if (t.packets) this.logTally(((Date.now() - t.since) / 1000).toFixed(1));
+    this.tally = null;
+  }
+
+  logTally(seconds) {
+    const { packets, bytes } = this.tally;
+    this.log(`Received ${packets} packet${packets === 1 ? "" : "s"} (${bytes} bytes) in ${seconds} s`);
+  }
+
   /// The time window is read
   finish() {
     if (!this.running) return;
+    this.endTally();
+    this.log("Time window read");
     this.stop();
     this.o.onEnd?.();
   }
 
   retry(err) {
+    this.endTally();
     this.wire = null;
     if (!this.running) return;
     const wait = this.backoff;
     this.backoff = Math.min(this.backoff * 2, RECONNECT_MAX_MS);
     if (err) this.o.onError(err.message || String(err));
+    this.log(`${err ? `${err.message || err}: r` : "R"}econnecting in ${Math.round(wait / 1000)} s`);
     this.o.onStatus({ connected: false, detail: `Reconnecting in ${Math.round(wait / 1000)} s` });
     this.timer = setTimeout(() => this.connect(), wait);
   }
@@ -812,6 +893,10 @@ export class SeedLinkSession {
       this.lastSeq.set(f.station, f.seq);
     } else if (f.info) {
       return;
+    }
+    if (this.tally) {
+      this.tally.packets += 1;
+      this.tally.bytes += f.payload.length;
     }
     try {
       rec = this.o.mseed.decodeRecord(f.payload);

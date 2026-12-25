@@ -825,6 +825,8 @@
         <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg>
       Help and documentation</button>
   </div>
+  <label title="Log connections, commands and replies, packets received every 10 seconds, and disconnections to the browser's developer console. Reload the page to log from the first connection.">
+    <input id="debug" type="checkbox"> Log SeedLink to the browser console</label>
   <div class="links">
     <button id="resetview" type="button" title="Forget this view's changes and start again from the defaults">Reset viewer to defaults</button>
   </div>
@@ -1102,6 +1104,10 @@
           channels of its stations when it has fewer stations than this (5 at first). At 0
           the stations start closed.</li>
         <li><b>Help and documentation</b> (or <kbd>?</kbd>) opens this page.</li>
+        <li><b>Log SeedLink to the browser console</b> is for finding connection problems:
+          it logs the connections to the servers, the commands sent and the replies, the
+          number of packets received every 10 seconds, and the disconnections to the browser's developer console, with passwords and tokens
+          masked. Reload the page to log from the first connection.</li>
         <li><b>Reset viewer to defaults</b> forgets the changes this tab kept and starts again from
           the defaults.</li>
       </ul>

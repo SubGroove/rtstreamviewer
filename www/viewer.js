@@ -26,8 +26,9 @@
 // within dist 1, mag 2 within dist 2, mag 3 within dist 3, mag 4 beyond;
 // 2,20,100 and 2.5,4,5,6 by default), colors (a trace palette's name,
 // from --palettes in the page's CSS; the first when absent), onecolor (0:
-// the traces take the palette's colours in turn) and openstations (a stream
-// list of fewer stations than this shows their channels; 5 when absent).  A
+// the traces take the palette's colours in turn), openstations (a stream
+// list of fewer stations than this shows their channels; 5 when absent) and
+// debug (1: log the exchanges with the SeedLink servers to the console).  A
 // stream key in spectro, heli and tab is the stream ID for the first server
 // and "N/ID" for server N.  The on/off
 // parameters take 1 or 0.  defaults.toml beside the page, when there is
@@ -278,6 +279,7 @@ function options(get) {
     colors: PALETTES.includes(get("colors")) ? get("colors") : PALETTES[0] || "",
     oneColor: flag(get("onecolor"), true),
     openStations: stationCount(get("openstations")),
+    debug: flag(get("debug"), false),
     // images, relative to the page; "" for none.  The header icon follows
     // the favicon unless set, as in ringserver-nt
     favicon: get("favicon") ?? ICON,
@@ -465,6 +467,7 @@ function viewParams() {
   put("colors", state.colors, base.colors);
   put("onecolor", onOff(state.oneColor), onOff(base.oneColor));
   put("openstations", String(state.openStations), String(base.openStations));
+  put("debug", onOff(state.debug), onOff(base.debug));
   put("height", state.height, base.height);
   for (const name of [...TRACE_FLAGS, "phases"]) {
     put(name, onOff(state[name]), onOff(base[name]));
@@ -673,6 +676,14 @@ function hostOf(url) {
   } catch (_) {
     return url;
   }
+}
+
+/// While debugging, log to the console what a connection to a SeedLink
+/// server, by its name, did, sent (>) or received (<)
+function debugLog(url, name, text, timeMs = Date.now()) {
+  if (!state.debug) return;
+  // info: Chrome hides console.debug unless asked for
+  console.info(`[SeedLink] ${new Date(timeMs).toISOString()} ${hostOf(url)} ${name}: ${text}`);
 }
 
 /// Name the phase marks under the pointer in a pop-up beside it, within the
@@ -1855,6 +1866,7 @@ class Feed {
       if (worker !== this.worker) return;
       if (m.type === "ready") {
         this.ready = true;
+        this.setDebug();
         this.connect(this.startMs);
         v.feedReady(this);
       } else if (m.type === "data") {
@@ -1872,7 +1884,8 @@ class Feed {
         this.links.set(m.label, m.connected);
         this.details.set(m.label, m.connected ? "" : m.detail || "");
         v.showState();
-      } else if (m.type === "error") v.onError(v.feeds.size > 1 ? `${this.src.host}: ${m.text}` : m.text);
+      } else if (m.type === "log") debugLog(this.url, m.name, m.text, m.timeMs);
+      else if (m.type === "error") v.onError(v.feeds.size > 1 ? `${this.src.host}: ${m.text}` : m.text);
     };
     worker.onerror = (e) => {
       console.error(e);
@@ -1908,11 +1921,19 @@ class Feed {
     this.worker?.postMessage(m);
   }
 
+  /// Tell the worker whether to post what its connections do; one still
+  /// loading is told once it is ready
+  setDebug() {
+    if (this.ready) this.post({ type: "debug", on: state.debug });
+  }
+
   stop() {
     if (this.worker) {
       this.worker.postMessage({ type: "stop" });
       this.worker.terminate();
       this.worker = null;
+      // the worker is gone before it can say so itself
+      debugLog(this.url, "all data connections", "Closed by the viewer");
     }
     this.ready = false;
     this.links.clear();
@@ -3503,7 +3524,11 @@ async function listStreams(src) {
   updateCard(src);
   if (src === openSource()) renderList();
   try {
-    const found = await discover(url, { forceV3: src.forceV3, auth: src.authCommand() });
+    const found = await discover(url, {
+      forceV3: src.forceV3,
+      auth: src.authCommand(),
+      log: (text) => debugLog(url, "stream list", text),
+    });
     if (load !== src.loads) return false; // another address or a removal meanwhile
     src.version = found.version;
     src.pipeline = found.pipeline;
@@ -3785,6 +3810,7 @@ function init() {
   $("eventws").value = state.eventWs;
   $("eventrefresh").value = state.eventRefresh;
   $("openstations").value = state.openStations;
+  $("debug").checked = state.debug;
   showEventRule();
   updateSpectroBox();
   $("onecolor").checked = state.oneColor;
@@ -4116,6 +4142,11 @@ function init() {
     $("openstations").value = state.openStations;
     saveView();
     renderList();
+  };
+  $("debug").onchange = () => {
+    state.debug = $("debug").checked;
+    saveView();
+    for (const feed of viewer.feeds.values()) feed.setDebug();
   };
   for (const id of EVENT_RULE_INPUTS) $(id).onchange = changeEventRule;
   $("pause").onclick = () => viewer.setPaused(!viewer.userPaused);

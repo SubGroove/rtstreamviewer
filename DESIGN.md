@@ -283,6 +283,21 @@ WebSocket --> worker.js: SeedLinkSession (seedlink.js) --> decodeRecord (mseed.j
   (libmseed only warns: some dataloggers write Xn wrong); a sample count
   other than the header's is an error.
 
+### Debug log
+
+With `debug` on, the exchanges with the SeedLink servers go to the browser console
+(`debugLog` in viewer.js): connecting, the commands sent (`>`), the replies (`<`), text
+lines among the data, closing (with the WebSocket close code) and reconnecting. Data
+packets are only counted: each session logs how many came every 10 s (`startTally`), none
+included, so a silent connection shows, and the rest when it closes. An INFO reply is
+logged only by its size. `discover` and
+`SeedLinkSession` take a `log` function; `maskedLog` in seedlink.js masks the credentials
+of `AUTH` before a line reaches it. The worker posts `log` messages only while told to
+(`debug`), each naming its connection: `live` (`live :LABEL`), `history N` or `fill N`; the
+page's own is `stream list`. Stopping a feed terminates its worker before it can report
+closing, so the page logs that. The console is written with `console.info`, as Chrome
+hides `console.debug` by default.
+
 ## Changing the Time range
 
 The Time range changes without starting over (`Viewer.setWindow`,
