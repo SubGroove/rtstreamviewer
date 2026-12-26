@@ -89,7 +89,7 @@ const VIEW_KEY = `rtstreamviewer.view:${location.pathname}`;
 /// first, 0 none), kept apart from the view: it isn't part of a link
 const OPEN_KEY = `rtstreamviewer.open:${location.pathname}`;
 const AGENT = "rtstreamviewer";
-const AGENT_VERSION = "0.4.0";
+const AGENT_VERSION = "0.5.0";
 const REPO = "https://github.com/SubGroove/rtstreamviewer";
 const DEPTH = "PT5M";
 const HELI_SPAN = "PT24H";
@@ -2256,10 +2256,9 @@ class Viewer {
     this.backfill?.el?.remove();
     const backfill = new Backfill(this.keys, startMs);
     this.backfill = backfill.empty ? null : backfill;
-    if (this.backfill) {
-      this.head.append(this.backfill.element());
-      this.refetching = true; // the tapes are made again once it is in
-    } else this.rebuildTapes();
+    this.refetching = true; // the tapes are made again once it is in
+    if (this.backfill) this.head.append(this.backfill.element());
+    else this.endBackfill(); // nothing to wait for
     for (const feed of this.feeds.values()) feed.connect(startMs);
     this.showState();
     this.layout();
