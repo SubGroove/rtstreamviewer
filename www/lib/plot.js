@@ -698,8 +698,7 @@ export class Plot {
       t.spec.className = "spec";
       t.spec._trace = t;
       t.box.after(t.spec);
-      this.resizer.observe(t.spec);
-      fit(t.spec, this.dpr);
+      this.resizer.observe(t.spec); // sized there: here would lay the page out for each trace
     } else if (!tape && t.spec) {
       this.resizer.unobserve(t.spec);
       t.spec.remove();
@@ -1207,6 +1206,7 @@ export class Plot {
   }
 
   drawSpectrogram(t, t0, t1) {
+    if (!t.spec._w) return; // new, not sized yet
     const ctx = t.spec.getContext("2d");
     const W = t.spec._w;
     const H = t.spec._h;

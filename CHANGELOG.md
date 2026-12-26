@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - With the settings open, a press on the traces or a helicorder only closes them: it no
   longer also opens a closer look.
+- Turning on spectrograms, or changing the Time range with them on, no longer freezes the
+  page when many traces are shown: they fill in progressively, those in view first, and
+  are computed faster.
 
 ## [0.4.0] - 2026-12-24
 

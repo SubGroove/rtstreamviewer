@@ -304,7 +304,8 @@ The Time range changes without starting over (`Viewer.setWindow`,
 `Plot.setWindow`, `TraceData.setKeep`). Each trace keeps the samples within
 1.5 of the new windows of its latest data, and its envelope is rebuilt from
 them at the new column duration, its rings sized for the new time held.
-Spectrogram tapes are made again from those samples.
+Spectrogram tapes are made again from those samples, at once for a shorter range
+and when the history is in for a longer one, the old ones drawn until then.
 
 - **Shorter**: that is all. Nothing is asked of the server; a history load
   under way goes on, its older records trimmed as they arrive.
@@ -490,11 +491,20 @@ Spectrogram colours are the same in both.
 ## Spectrograms
 
 `SpectrogramTape` computes columns as data arrives (Hann window, radix-2
-FFT, one-sided PSD in dB) onto a time grid in a ring a little longer than
+FFT of real samples with its factors kept per length, one-sided PSD in dB) onto a time grid in a ring a little longer than
 the window, and keeps their colours in an offscreen canvas, so drawing is a
 scaled copy. The colour range follows the 5th to 99.5th percentile of the
 ring, repainting only when it moves more than 3 dB. Colours are viridis,
 interpolated from its published anchor colours.
+
+A tape turned on, or made again after a change of window or history, is filled
+from the samples held by `TapeFiller`, in slices of about 10 ms between frames:
+hundreds of traces at once would otherwise hold up the page for seconds. The
+strips in view are filled first, asked again at every slice so that scrolling
+brings others forward. A tape being filled is not fed the records that arrive:
+it finds them among the samples, its place there kept as a time because chunks
+are added and trimmed meanwhile. A tape made again replaces the one drawn only
+when it is complete.
 
 A closer look's spectrogram (`Snippet.setSpectrogram`) is a tape as long as the
 time viewed, fed the popup's samples as recorded (and half an FFT to either side

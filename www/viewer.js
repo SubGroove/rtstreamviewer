@@ -59,7 +59,7 @@
 
 import { baseId, codesPattern, compactPatterns, discover, labelOf, splitId, streamPattern } from "./lib/seedlink.js";
 import { Plot, colorList, formatLocalTime, formatTime, zoneName } from "./lib/plot.js";
-import { SpectrogramTape } from "./lib/spectrogram.js";
+import { SpectrogramTape, TapeFiller } from "./lib/spectrogram.js";
 import { HeliData, Helicorder, Snippet, SnippetData, heliColumnMs, lineLayout } from "./lib/helicorder.js";
 import { FILTERS, filterStops, filterTitle, parseFilter, rangeFilter, stopsOf } from "./lib/filter.js";
 import {
@@ -1948,6 +1948,12 @@ class Viewer {
     this.plot = null;
     this.backfill = null; // a Backfill while history is loading
     this.refetching = false; // history asked for again under live data
+    this.filler = new TapeFiller(
+      (key) => !!this.plot?.traces.get(key)?.visible,
+      (key, tape) => {
+        if (this.traces.get(key)?.tape === tape) this.plot?.setSpectrogram(key, tape);
+      },
+    );
     this.traces = new Map(); // stream key -> {button, tape}
     this.keys = []; // the streams asked for, every server's, sorted
     this.keySet = new Set(); // the same, to look up
@@ -2157,6 +2163,7 @@ class Viewer {
     for (const key of keys) {
       if (this.zoom?.key === key) this.closeZoom();
       if (this.helis.has(key)) this.closeHeli(key);
+      this.filler.drop(key);
       this.plot?.removeTrace(key);
       this.traces.delete(key);
       this.backfill?.drop(key);
@@ -2223,33 +2230,43 @@ class Viewer {
     if (!this.running || !this.plot) return;
     const windowMs = this.windowMs;
     this.plot.setWindow(windowMs);
-    this.rebuildTapes();
-    if (windowMs <= oldMs) return;
+    if (windowMs <= oldMs) {
+      this.rebuildTapes();
+      return;
+    }
     const startMs = Date.now() - windowMs;
     this.backfill?.el?.remove();
     const backfill = new Backfill(this.keys, startMs);
     this.backfill = backfill.empty ? null : backfill;
     if (this.backfill) {
       this.head.append(this.backfill.element());
-      this.refetching = true;
-    }
+      this.refetching = true; // the tapes are made again once it is in
+    } else this.rebuildTapes();
     for (const feed of this.feeds.values()) feed.connect(startMs);
     this.showState();
     this.layout();
     this.syncEvents();
   }
 
-  /// Spectrograms anew from the samples held, at the window now shown
+  /// Spectrograms anew from the samples held, at the window now shown; the
+  /// ones drawn stay until theirs are ready
   rebuildTapes() {
     for (const [key, t] of this.traces) {
       if (!t.tape) continue;
-      t.tape = null;
-      this.applySpectro(key, t);
+      this.fillTape(key, t);
     }
+  }
+
+  /// A new tape for a trace, filled from the samples held: visible ones
+  /// first, in slices between frames
+  fillTape(key, trace) {
+    trace.tape = new SpectrogramTape(this.windowMs);
+    this.filler.add(key, trace.tape, this.plot.traces.get(key).data);
   }
 
   stop() {
     this.running = false;
+    this.filler.clear();
     for (const feed of this.feeds.values()) feed.stop();
     this.feeds.clear();
     this.backfill?.el?.remove();
@@ -2345,8 +2362,9 @@ class Viewer {
         if (this.zoom.data.version !== v) this.renderZoom();
       }
       // re-sent history mixed with live records would break a tape's runs:
-      // the tapes are made again from the samples once history is in
-      if (!this.refetching) trace.tape?.feed(r);
+      // the tapes are made again from the samples once history is in;
+      // one still being filled takes this record from the samples
+      if (!this.refetching && !this.filler.has(r.key)) trace.tape?.feed(r);
       if (this.backfill?.update(r.key, r.startMs + ((r.samples.length - 1) * 1000) / r.rate)) progressed = true;
     }
     if (this.backfill?.complete) this.endBackfill();
@@ -2464,11 +2482,11 @@ class Viewer {
     trace.button.setAttribute("aria-pressed", String(on));
     if (on && !trace.tape) {
       // computed from the history held, so it shows the window at once
-      trace.tape = new SpectrogramTape(this.windowMs);
-      for (const seg of this.plot.traces.get(key).data.segments()) trace.tape.feed(seg);
+      this.fillTape(key, trace);
       this.plot.setSpectrogram(key, trace.tape);
     } else if (!on && trace.tape) {
       trace.tape = null;
+      this.filler.drop(key);
       this.plot.setSpectrogram(key, null);
     }
   }

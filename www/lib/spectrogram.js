@@ -22,6 +22,7 @@ const DB_OFFSET = 200; // stored dB: (dB + DB_OFFSET) * DB_SCALE, 0 marks no dat
 const DB_SCALE = 50;
 const HIST_LO = -100; // colour-range histogram, 1 dB bins
 const HIST_BINS = 400;
+const SLICE_MS = 10; // tapes are filled for this long between frames
 
 /// Viridis, interpolated from its published colours at ninths of the range
 const VIRIDIS = (() => {
@@ -46,39 +47,71 @@ const newCanvas = (w, h) => {
   return c;
 };
 
-/// In-place radix-2 FFT of re/im (length a power of two)
-export function fft(re, im) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      [re[i], re[j]] = [re[j], re[i]];
-      [im[i], im[j]] = [im[j], im[i]];
-    }
+/// Per FFT length: the bit-reversed order of its n / 2 points, and the cosine
+/// and sine of 2 pi k / n for k below n / 2
+const fftTables = new Map();
+
+function fftTable(n) {
+  let t = fftTables.get(n);
+  if (t) return t;
+  const m = n / 2;
+  t = { rev: new Uint32Array(m), cos: new Float64Array(m), sin: new Float64Array(m) };
+  for (let i = 0; i < m; i++) {
+    if (i) t.rev[i] = (t.rev[i >> 1] >> 1) | (i & 1 ? m >> 1 : 0);
+    t.cos[i] = Math.cos((2 * Math.PI * i) / n);
+    t.sin[i] = Math.sin((2 * Math.PI * i) / n);
   }
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = (-2 * Math.PI) / len;
-    const wr = Math.cos(ang);
-    const wi = Math.sin(ang);
-    for (let i = 0; i < n; i += len) {
-      let cr = 1;
-      let ci = 0;
-      for (let k = 0; k < len / 2; k++) {
-        const a = i + k;
-        const b = a + len / 2;
-        const tr = re[b] * cr - im[b] * ci;
-        const ti = re[b] * ci + im[b] * cr;
+  fftTables.set(n, t);
+  return t;
+}
+
+/// FFT of the real samples x (length n, a power of two, at least 4) into
+/// re/im, bins 0 to n / 2 (length n / 2 + 1).  The even and odd samples are
+/// transformed together, as the real and imaginary parts of n / 2 points,
+/// and then told apart by their symmetry.
+export function realFft(x, re, im) {
+  const n = x.length;
+  const m = n / 2;
+  const { rev, cos, sin } = fftTable(n);
+  for (let i = 0; i < m; i++) {
+    const j = 2 * rev[i];
+    re[i] = x[j];
+    im[i] = x[j + 1];
+  }
+  for (let half = 1; half < m; half <<= 1) {
+    const stride = m / half; // of the table: 2 pi k / (2 half)
+    for (let k = 0; k < half; k++) {
+      const c = cos[k * stride];
+      const s = sin[k * stride];
+      for (let a = k; a < m; a += 2 * half) {
+        const b = a + half;
+        const tr = re[b] * c + im[b] * s;
+        const ti = im[b] * c - re[b] * s;
         re[b] = re[a] - tr;
         im[b] = im[a] - ti;
         re[a] += tr;
         im[a] += ti;
-        const nr = cr * wr - ci * wi;
-        ci = cr * wi + ci * wr;
-        cr = nr;
       }
     }
+  }
+  const r0 = re[0];
+  const i0 = im[0];
+  re[0] = r0 + i0;
+  im[0] = 0;
+  re[m] = r0 - i0;
+  im[m] = 0;
+  for (let k = 1; k <= m / 2; k++) {
+    const q = m - k;
+    const er = (re[k] + re[q]) / 2; // of the even samples
+    const ei = (im[k] - im[q]) / 2;
+    const or = (im[k] + im[q]) / 2; // of the odd
+    const oi = (re[q] - re[k]) / 2;
+    const tr = or * cos[k] + oi * sin[k];
+    const ti = oi * cos[k] - or * sin[k];
+    re[k] = er + tr;
+    im[k] = ei + ti;
+    re[q] = er - tr;
+    im[q] = ti - ei;
   }
 }
 
@@ -110,8 +143,9 @@ export class SpectrogramTape {
       sumSq += this.window[i] ** 2;
     }
     this.norm = 2 / (sr * sumSq); // one-sided power spectral density
-    this.re = new Float64Array(this.n);
-    this.im = new Float64Array(this.n);
+    this.x = new Float64Array(this.n);
+    this.re = new Float64Array(this.bins);
+    this.im = new Float64Array(this.bins);
     this.db = new Uint16Array(this.cap * this.bins);
     this.slotK = new Float64Array(this.cap).fill(NaN);
     this.hist = new Uint32Array(HIST_BINS);
@@ -179,15 +213,12 @@ export class SpectrogramTape {
     }
     const slot = ((k % this.cap) + this.cap) % this.cap;
     this.clearSlot(k);
-    const { n, re, im, buf } = this;
+    const { n, x, re, im, buf } = this;
     let mean = 0;
     for (let i = 0; i < n; i++) mean += buf[i];
     mean /= n;
-    for (let i = 0; i < n; i++) {
-      re[i] = (buf[i] - mean) * this.window[i];
-      im[i] = 0;
-    }
-    fft(re, im);
+    for (let i = 0; i < n; i++) x[i] = (buf[i] - mean) * this.window[i];
+    realFft(x, re, im);
     const base = slot * this.bins;
     for (let b = 0; b < this.bins; b++) {
       const db = 10 * Math.log10((re[b] * re[b] + im[b] * im[b]) * this.norm + 1e-20);
@@ -299,5 +330,76 @@ export class SpectrogramTape {
       sx = 0;
     }
     ctx.drawImage(src, sx, 0, count, this.bins, x(kA), 0, x(kB + 1) - x(kA), height);
+  }
+}
+
+/// Fills tapes from the samples held, a slice at a time between frames, so
+/// that many of them never hold up the page: those in view first, then the
+/// rest in the order added.  A tape being filled takes records arriving
+/// meanwhile from the samples too: it must not be fed them as well.
+export class TapeFiller {
+  /// isVisible(key): whether a tape is in view, asked at every slice;
+  /// onDone(key, tape): called when a tape has all the samples held
+  constructor(isVisible, onDone) {
+    this.isVisible = isVisible;
+    this.onDone = onDone;
+    this.jobs = new Map(); // key -> {tape, data, cursor}
+    this.timer = 0;
+  }
+
+  /// Fill `tape` from `data`, a TraceData, in place of any other for `key`
+  add(key, tape, data) {
+    this.jobs.delete(key);
+    this.jobs.set(key, { tape, data, cursor: -Infinity }); // cursor: start of the last chunk fed
+    this.schedule();
+  }
+
+  has(key) {
+    return this.jobs.has(key);
+  }
+
+  drop(key) {
+    this.jobs.delete(key);
+  }
+
+  clear() {
+    this.jobs.clear();
+    clearTimeout(this.timer);
+    this.timer = 0;
+  }
+
+  schedule() {
+    if (this.timer || !this.jobs.size) return;
+    this.timer = setTimeout(() => {
+      this.timer = 0;
+      this.step(SLICE_MS);
+      this.schedule();
+    });
+  }
+
+  /// The key to fill next: the first in view, or else the first
+  next() {
+    for (const key of this.jobs.keys()) if (this.isVisible(key)) return key;
+    return this.jobs.keys().next().value;
+  }
+
+  /// Fill for about `budgetMs`, at least one chunk
+  step(budgetMs) {
+    const until = performance.now() + budgetMs;
+    while (this.jobs.size) {
+      const key = this.next();
+      const job = this.jobs.get(key);
+      const { tape, data } = job;
+      // found by time: chunks come and go between slices
+      for (let i = data.insertAt(job.cursor); i < data.chunks.length; i++) {
+        const chunk = data.chunks[i];
+        tape.feed(chunk);
+        job.cursor = chunk.startMs;
+        if (performance.now() >= until) return;
+      }
+      this.jobs.delete(key);
+      this.onDone(key, tape);
+      if (performance.now() >= until) return;
+    }
   }
 }

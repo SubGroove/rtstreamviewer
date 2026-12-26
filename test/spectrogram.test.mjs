@@ -19,8 +19,9 @@ globalThis.OffscreenCanvas ??= class {
   }
 };
 
-const { SpectrogramTape } = await import("../www/lib/spectrogram.js");
+const { SpectrogramTape, TapeFiller, realFft } = await import("../www/lib/spectrogram.js");
 const { SnippetData } = await import("../www/lib/helicorder.js");
+const { TraceData } = await import("../www/lib/trace.js");
 
 /// Feed `seconds` of noise at `rate` in records of `perRecord` samples
 function feed(tape, rate, seconds, perRecord = 400) {
@@ -87,4 +88,105 @@ test("a gap in a closer look is blank in its spectrogram", () => {
   const times = columns(tape).map((k) => k * tape.hopSec);
   assert.ok(times.some((t) => t < 1040) && times.some((t) => t > 1060));
   assert.ok(!times.some((t) => t > 1040 && t < 1060));
+});
+
+test("the FFT of real samples matches a direct transform", () => {
+  for (const n of [64, 128, 256, 512, 1024]) {
+    const signals = {
+      noise: () => Math.random() - 0.5,
+      sinusoid: (i) => Math.sin((2 * Math.PI * 5.3 * i) / n + 1),
+      dc: () => 1,
+      nyquist: (i) => (i % 2 ? -1 : 1),
+    };
+    for (const [name, f] of Object.entries(signals)) {
+      const x = Float64Array.from({ length: n }, (_, i) => f(i));
+      const re = new Float64Array(n / 2 + 1);
+      const im = new Float64Array(n / 2 + 1);
+      realFft(x, re, im);
+      for (let k = 0; k <= n / 2; k++) {
+        let r = 0;
+        let m = 0;
+        for (let i = 0; i < n; i++) {
+          const a = (-2 * Math.PI * ((i * k) % n)) / n;
+          r += x[i] * Math.cos(a);
+          m += x[i] * Math.sin(a);
+        }
+        assert.ok(Math.hypot(re[k] - r, im[k] - m) < 1e-9, `${name}, ${n} samples, bin ${k}`);
+      }
+    }
+  }
+});
+
+/// Records of 4 s of noise at 100 Hz, `count` of them from record `from`
+const records = (from, count) =>
+  Array.from({ length: count }, (_, i) => ({
+    startMs: (from + i) * 4000,
+    rate: 100,
+    samples: Float64Array.from({ length: 400 }, () => Math.random() - 0.5),
+  }));
+
+function held(recs, keepMs = 450e3) {
+  const data = new TraceData(keepMs, 250);
+  for (const r of recs) data.append(r.startMs, r.rate, r.samples);
+  return data;
+}
+
+/// A filler stepped by hand; done lists the keys finished
+function filler(visible = new Set()) {
+  const done = [];
+  const f = new TapeFiller((key) => visible.has(key), (key) => done.push(key));
+  f.schedule = () => {};
+  return { f, done };
+}
+
+test("a tape filled in slices is as one fed at once, with records coming and going", () => {
+  const recs = records(0, 140);
+  const data = held(recs.slice(0, 100));
+  const tape = new SpectrogramTape(300e3);
+  const { f, done } = filler();
+  f.add("a", tape, data);
+  let next = 100;
+  let steps = 0;
+  while (f.has("a")) {
+    f.step(0); // one chunk
+    steps++;
+    if (steps % 2 && next < recs.length) {
+      const r = recs[next++];
+      data.append(r.startMs, r.rate, r.samples);
+    }
+  }
+  assert.deepEqual(done, ["a"]);
+  assert.ok(data.chunks[0].startMs > 0); // some were trimmed
+  const whole = new SpectrogramTape(300e3);
+  for (const r of recs) whole.feed(r);
+  assert.deepEqual(tape.slotK, whole.slotK);
+  assert.deepEqual(tape.db, whole.db);
+});
+
+test("tapes in view are filled first, as the view changes", () => {
+  const visible = new Set(["c"]);
+  const { f, done } = filler(visible);
+  for (const key of ["a", "b", "c", "d"]) f.add(key, new SpectrogramTape(300e3), held(records(0, 5)));
+  for (let i = 0; i < 2; i++) f.step(0);
+  visible.clear();
+  visible.add("d");
+  while (f.has("d")) f.step(0);
+  assert.deepEqual(done, ["d"]);
+  f.step(Infinity);
+  assert.deepEqual(done, ["d", "a", "b", "c"]);
+});
+
+test("a tape dropped or replaced is never finished", () => {
+  const finished = [];
+  const f = new TapeFiller(() => false, (key, tape) => finished.push(tape));
+  f.schedule = () => {};
+  const [a, b, c] = [0, 1, 2].map(() => new SpectrogramTape(300e3));
+  const data = held(records(0, 5));
+  f.add("x", a, data);
+  f.add("y", b, data);
+  f.step(0);
+  f.add("x", c, data);
+  f.drop("y");
+  f.step(Infinity);
+  assert.deepEqual(finished, [c]);
 });
