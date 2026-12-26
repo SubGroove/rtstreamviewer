@@ -2,7 +2,7 @@
 // helicorders and snippets
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FILTERS, FilterRun, design, filterApplies, filterStops, parseFilter, rangeFilter, stopsOf } from "../www/lib/filter.js";
+import { FILTERS, FilterRun, design, filterApplies, filterStops, parseFilter, rangeFilter, sameRate, stopsOf } from "../www/lib/filter.js";
 import { TraceData } from "../www/lib/trace.js";
 import { HeliData, SnippetData } from "../www/lib/helicorder.js";
 
@@ -294,4 +294,26 @@ test("trace: where a filter's fresh start rings", () => {
   const raw = new TraceData(600e3, 1000, spec);
   raw.append(T0, 1, signal(10));
   assert.deepEqual(raw.transients(), []);
+});
+
+test("a rate that varies a little from record to record does not start the filter again", () => {
+  assert.ok(sameRate(100, 100.0001) && sameRate(100.0001, 100));
+  assert.ok(!sameRate(100, 100.02) && !sameRate(100, 0) && !sameRate(20, 40));
+  const spec = parseFilter("bp1-10");
+  const y = signal(4000);
+  const trace = new TraceData(3600e3, 125, spec);
+  const heli = new HeliData(3600e3, 125, spec);
+  let t = T0;
+  for (let i = 0; i < 10; i++) {
+    const rate = i % 2 ? 100.0001 : 100;
+    const part = y.subarray(i * 400, (i + 1) * 400);
+    trace.append(t, rate, part);
+    heli.append(t, rate, part);
+    t += 400000 / rate;
+  }
+  assert.deepEqual(trace.chunks.map((c) => c.fresh), [true, ...Array(9).fill(false)]);
+  const whole = new FilterRun(spec).run(T0, 100, y);
+  trace.chunks.forEach((c, i) => assert.deepEqual(c.out, whole.slice(i * 400, (i + 1) * 400)));
+  trace.append(t, 50, y.subarray(0, 400));
+  assert.equal(trace.chunks.at(-1).fresh, true, "another rate");
 });

@@ -24,7 +24,7 @@
 //
 // Copyright 2026 Chad Trabant
 
-import { FilterRun, filterApplies, settleMs } from "./filter.js";
+import { FilterRun, filterApplies, sameRate, settleMs } from "./filter.js";
 
 export const LEVELS = 7; // level 0 and six merged levels, up to 64 columns
 
@@ -113,7 +113,7 @@ export class TraceData {
 
   /// Whether chunk b follows chunk a with no gap, at the same rate
   static joined(a, b) {
-    if (!a || !b || Math.abs(a.rate - b.rate) > 1e-9 * a.rate) return false;
+    if (!a || !b || !sameRate(a.rate, b.rate)) return false;
     const dt = 1000 / a.rate;
     return Math.abs(b.startMs - (a.endMs + dt)) <= dt / 2;
   }
@@ -130,7 +130,8 @@ export class TraceData {
     }
     const run = new FilterRun(this.filter);
     const prev = this.chunks[i - 1];
-    const goesOn = !!prev?.z && TraceData.joined(prev, c);
+    // the run compares with the rate it was designed at, not the last chunk's
+    const goesOn = !!prev?.z && TraceData.joined(prev, c) && sameRate(c.rate, prev.z.rate);
     if (goesOn) run.setState(prev.z);
     c.out = run.run(c.startMs, c.rate, c.samples);
     c.z = run.state();

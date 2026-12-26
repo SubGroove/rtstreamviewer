@@ -17,6 +17,8 @@
 //
 // Copyright 2026 Chad Trabant
 
+import { sameRate } from "./filter.js";
+
 const SPECTRO_COLUMNS = 800; // at most about this many columns per window
 const DB_OFFSET = 200; // stored dB: (dB + DB_OFFSET) * DB_SCALE, 0 marks no data
 const DB_SCALE = 50;
@@ -168,13 +170,18 @@ export class SpectrogramTape {
   feed(seg) {
     const sr = seg.rate;
     if (!(sr > 0) || !seg.samples?.length) return;
-    if (sr !== this.sr) this.init(sr);
+    if (!sameRate(sr, this.sr)) this.init(sr);
     const start = seg.startMs / 1000;
     let y = seg.samples;
     if (!(Math.abs(start - this.runEnd) <= 0.5 / sr)) {
       this.len = 0;
       this.skip = 0;
       this.runStart = start;
+    } else {
+      // the records' times lead: a rate a little off would drift away from
+      // them.  Not at every record, whose jitter could skip a column.
+      const at = start + (this.skip - this.len) / this.sr;
+      if (Math.abs(at - this.runStart) > this.hopSec / 4) this.runStart = at;
     }
     this.runEnd = start + y.length / sr;
     if (this.skip) {

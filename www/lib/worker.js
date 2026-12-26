@@ -8,7 +8,7 @@
 //   {type: "select", url, version, pipeline, links, startMs, fill, auth, agent}
 //     (a new selection: each label's connection reads its new streams,
 //     resuming the stations it read and starting new ones at startMs; new
-//     labels connect, gone ones close.  fill: {links, startMs, endMs}, the
+//     labels connect, gone ones close.  fill: {id, links, startMs, endMs}, the
 //     streams whose earlier data is asked for in a time window, on
 //     sessions of their own, posted as live data)
 //   {type: "history", id, url, version, pipeline, label, ids, startMs, endMs, auth, agent}
@@ -20,11 +20,15 @@
 //   {type: "stop"} (everything)
 //   {type: "debug", on} (whether to post log messages; off at first)
 // Worker -> page:
-//   {type: "data", records: [{key, startMs, rate, samples}], packets, bytes}
+//   {type: "data", records: [{key, startMs, rate, samples, fill}], packets, bytes}
+//     (fill: the id of the select's fill it came from; absent when live)
 //     (sample buffers are transferred; a labeled copy's key ends ":LABEL")
 //   {type: "history", id, records}, then {type: "history-end", id}
-//   {type: "status", label, connected, detail}
-//   {type: "error", text}
+//   {type: "fill-end", id, ids} (no more is coming for these of its streams)
+//   {type: "status", label, connected, detail, failed}
+//     (failed: the credentials were refused, and it does not try again)
+//   {type: "error", text, label, refused}
+//     (label: of the live connection; refused: a command was refused)
 //   {type: "log", timeMs, name, text}
 //     (while debugging: what a connection, by its name, did, sent or received)
 //
@@ -57,7 +61,7 @@ const WAKE_GAP_MS = 20000; // the clock jumping this far between ticks: the comp
 
 const sessions = new Map(); // label -> SeedLinkSession, live
 const histories = new Map(); // id -> SeedLinkSession, for a time window
-const fills = new Map(); // SeedLinkSession filling in new streams' earlier data -> its latest record, ms
+const fills = new Map(); // SeedLinkSession filling in new streams' earlier data -> {id, ids, last: its latest record, ms}
 let fillTimer = null;
 let pending = []; // records not yet posted
 const historyPending = new Map(); // id -> records not yet posted
@@ -82,8 +86,9 @@ function flush() {
   bytes = 0;
 }
 
-/// A record for the page; `history` is the id of a time window, or null
-function queue(record, label, size, history = null) {
+/// A record for the page; `history` is the id of a time window, or null, and
+/// `fill` that of a fill
+function queue(record, label, size, history = null, fill = undefined) {
   packets += 1;
   bytes += size;
   if (record) {
@@ -92,6 +97,7 @@ function queue(record, label, size, history = null) {
       startMs: record.startMs,
       rate: record.rate,
       samples: record.samples,
+      fill,
     };
     if (history === null) {
       pending.push(r);
@@ -124,16 +130,25 @@ function stopLive() {
   stopFills();
 }
 
+/// A fill has read all it will: the page is told once it has the records
+function endFill(session) {
+  const f = fills.get(session);
+  if (!f) return;
+  fills.delete(session);
+  flush();
+  postMessage({ type: "fill-end", id: f.id, ids: f.ids });
+}
+
 /// End the fills that have stopped bringing records: a server need not
 /// end a time window it holds nothing for
 function watchFills() {
   if (fillTimer) return;
   fillTimer = setInterval(() => {
     const now = Date.now();
-    for (const [s, last] of fills) {
-      if (now - last <= FILL_STALL_MS) continue;
+    for (const [s, f] of fills) {
+      if (now - f.last <= FILL_STALL_MS) continue;
       s.stop();
-      fills.delete(s);
+      endFill(s);
     }
     if (!fills.size) {
       clearInterval(fillTimer);
@@ -158,14 +173,14 @@ function startFill(m, label, ids, startMs, endMs) {
   const session = newSession(m, `fill ${nextFill++}`, label, ids, {
     endMs,
     onRecord: (rec, size) => {
-      if (fills.has(session)) fills.set(session, Date.now());
-      queue(rec, label, size);
+      if (fills.has(session)) fills.get(session).last = Date.now();
+      queue(rec, label, size, null, m.fill.id);
     },
     onStatus: () => {},
     onError: (text) => postMessage({ type: "error", text: `History: ${text}` }),
-    onEnd: () => fills.delete(session),
+    onEnd: () => endFill(session),
   });
-  fills.set(session, Date.now());
+  fills.set(session, { id: m.fill.id, ids, last: Date.now() });
   watchFills();
   session.start(startMs);
 }
@@ -175,8 +190,8 @@ function startFill(m, label, ids, startMs, endMs) {
 function startLive(m, label, ids, lookbackMs) {
   const session = newSession(m, label ? `live :${label}` : "live", label, ids, {
     onRecord: (rec, size) => queue(rec, label, size),
-    onStatus: ({ connected, detail }) => postMessage({ type: "status", label, connected, detail }),
-    onError: (text) => postMessage({ type: "error", text }),
+    onStatus: ({ connected, detail, failed = false }) => postMessage({ type: "status", label, connected, detail, failed }),
+    onError: (text, { refused = false } = {}) => postMessage({ type: "error", text, label, refused }),
   });
   sessions.set(label, session);
   session.start(m.startMs, lookbackMs);

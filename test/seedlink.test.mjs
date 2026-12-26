@@ -5,12 +5,14 @@ import { readFileSync } from "node:fs";
 import * as mseed from "../www/lib/mseed.js";
 import {
   FrameReader,
+  HistoryProgress,
   SeedLinkSession,
   commandsV3,
   commandsV4,
   codesPattern,
   compactPatterns,
   discover,
+  expectedEnd,
   streamPattern,
   v3Selector,
   v3Time,
@@ -745,4 +747,91 @@ test("a session logs the packets received every 10 s, none included, until it st
   } finally {
     mock.timers.reset();
   }
+});
+
+test("a time window of several streams ends once each has reached its end, a clock ahead not counting", () => {
+  const now = Date.now();
+  const got = { records: 0, ends: 0 };
+  const session = new SeedLinkSession({
+    version: 4,
+    ids: IDS.slice(0, 2),
+    endMs: now - 1000,
+    mseed: { decodeRecord: (rec) => rec },
+    onRecord: () => got.records++,
+    onEnd: () => got.ends++,
+    onError: () => {},
+  });
+  session.running = true;
+  const record = (key, endMs) => session.onFrame({ format: "3", seq: 1n, station: "XX_A", payload: { key, endMs, length: 1 } });
+  record(IDS[1], now + 3600e3);
+  record(IDS[0], now);
+  record(IDS[0], now + 1000);
+  assert.equal(got.ends, 0, "the other stream is still to come");
+  record(IDS[1], now - 5000);
+  assert.equal(got.ends, 0);
+  record(IDS[1], now);
+  assert.deepEqual(got, { records: 5, ends: 1 });
+});
+
+test("a session says which errors are refused commands, and that refused credentials end it", async () => {
+  globalThis.WebSocket = FakeSocket;
+  for (const refuse of ["STATION XX_B", "AUTH"]) {
+    const errors = [];
+    const states = [];
+    const session = new SeedLinkSession({
+      url: "ws://test/seedlink",
+      version: 4,
+      ids: IDS,
+      auth: "AUTH JWT x",
+      mseed,
+      onRecord: () => {},
+      onStatus: (s) => states.push(s),
+      onError: (text, how) => errors.push([text, how]),
+    });
+    session.start(START);
+    await tick();
+    await answerAll(FakeSocket.last, (c) => (c.startsWith(refuse) ? "ERROR UNAUTHORIZED" : "OK"));
+    if (refuse === "AUTH") {
+      assert.deepEqual(states.at(-1), { connected: false, detail: "Authentication failed: ERROR UNAUTHORIZED", failed: true });
+      assert.equal(session.running, false);
+    } else {
+      assert.deepEqual(errors, [["STATION XX_B: ERROR UNAUTHORIZED", { refused: true }]]);
+      assert.deepEqual(states.at(-1), { connected: true });
+    }
+    session.stop();
+  }
+});
+
+test("a stream's expected end moves on with the age of the list, unless it was idle", () => {
+  const listed = START;
+  const end = listed - 5000;
+  assert.equal(expectedEnd({ end }, listed, listed), end);
+  assert.equal(expectedEnd({ end }, listed, listed + 600e3), end + 600e3);
+  assert.equal(expectedEnd({ end: listed + 60e3 }, listed, listed + 1000), listed + 1000, "never after now");
+  assert.equal(expectedEnd({ end, idle: true }, listed, listed + 600e3), end);
+  assert.equal(expectedEnd({ end: null }, listed), null);
+  assert.equal(expectedEnd(undefined, listed), null);
+});
+
+test("history in a time window is in by its own records or its end, not by live records", () => {
+  const p = new HistoryProgress();
+  const to = START + 60e3;
+  p.add("a", START, to, 7);
+  p.add("b", START, to, 7);
+  p.add("live", START, to);
+  assert.equal(p.update("a", to + 2000), false, "a live record");
+  assert.equal(p.update("a", to + 2000, 6), false, "an earlier window's");
+  assert.equal(p.fraction(), 0);
+  assert.equal(p.update("a", to - 500, 7), false, "not quite there: the rest would be missing");
+  assert.equal(p.update("a", to, 7), true);
+  assert.equal(p.update("live", to - 500), true);
+  assert.equal(p.complete, false);
+  assert.equal(p.finish("b", 6), false);
+  assert.equal(p.finish("b", 7), true);
+  assert.equal(p.complete, true);
+  assert.equal(p.fraction(), 1);
+  p.drop("b");
+  assert.ok(p.complete);
+  p.add("a", START, to, 8); // selected again
+  assert.equal(p.complete, false);
 });

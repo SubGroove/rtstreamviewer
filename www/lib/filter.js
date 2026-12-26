@@ -119,6 +119,10 @@ export function filterTitle(spec) {
   return `Band-pass ${spec.lo}–${spec.hi} Hz`;
 }
 
+/// Whether two sample rates are the same but for how a datalogger rounds or
+/// measures them: within 1 part in 10,000, as libmseed has it
+export const sameRate = (a, b) => Math.abs(1 - a / b) < 1e-4;
+
 /// One biquad, [b0, b1, b2, a1, a2] normalized by a0 (RBJ's forms)
 function biquad(kind, f, rate, q) {
   const w = (2 * Math.PI * f) / rate;
@@ -203,7 +207,7 @@ export class FilterRun {
     const out = new Float32Array(n);
     if (!n) return out;
     const dt = 1000 / rate;
-    if (Math.abs(rate - this.rate) > 1e-9 * rate) {
+    if (!sameRate(rate, this.rate)) {
       this.rate = rate;
       this.sos = design(this.spec, rate);
       this.z = null;

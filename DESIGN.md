@@ -260,9 +260,18 @@ WebSocket --> worker.js: SeedLinkSession (seedlink.js) --> decodeRecord (mseed.j
   beside stations resuming by sequence, a new station's `DATA ALL <time>`
   brings nothing earlier (seen with C ringserver). The history progress
   covers the new streams, and the spectrogram tapes are rebuilt once it is
-  in (`refetching`). A server need not end a window it holds nothing for,
+  in (`refetching`). A fill is asked for up to now for every stream added, whatever the
+  stream list says: the list is only as fresh as its last load. Its records carry the
+  fill's id, and only they count toward its progress (`HistoryProgress`), as live
+  records arrive before the history is in. A fill ends once every one of its streams has a record
+  reaching now, not counting records dated ahead of the clock, or when the server ends it;
+  the worker then sends `fill-end`. A server need not end a window it holds nothing for,
   so the worker ends a fill after 20 s without records, and the page sends
-  `fill-stop` when the history progress ends.
+  `fill-stop` when the history progress ends (complete, or 10 s without progress).
+- **Refusals.** A command refused leaves the session going without what it named; the page
+  keeps the replies (`Feed.refused`) and shows them while that connection is up. An `AUTH`
+  refused stops the session for good (`failed` in its status), as trying again would
+  not help: the card and the status say so, and View starts the server's feed again.
 - **Records ahead of the clock.** A station whose clock goes wrong can send
   records dated hours or years ahead. Taken, one would wreck what is held:
   a trace keeps 1.5 windows back from its latest sample, so its data would
@@ -495,7 +504,8 @@ FFT of real samples with its factors kept per length, one-sided PSD in dB) onto 
 the window, and keeps their colours in an offscreen canvas, so drawing is a
 scaled copy. The colour range follows the 5th to 99.5th percentile of the
 ring, repainting only when it moves more than 3 dB. Colours are viridis,
-interpolated from its published anchor colours.
+interpolated from its published anchor colours. A rate that varies within `sameRate` goes on
+in the same tape, its columns kept to the records' times.
 
 A tape turned on, or made again after a change of window or history, is filled
 from the samples held by `TapeFiller`, in slices of about 10 ms between frames:
@@ -549,7 +559,8 @@ either side of the list (`filterControl` in `viewer.js`).
   are, and the trace's name is marked "unfiltered".
 - **Runs.** `FilterRun` carries the filter's state from record to record
   while they join (the next sample a sample interval after the last, at the
-  same rate), and starts again at a gap, an overlap or a new rate. A run starts
+  same rate within 1 part in 10,000, libmseed's tolerance (`sameRate`): some
+  dataloggers write the rate they measure), and starts again at a gap, an overlap or a new rate. A run starts
   in the steady state for its first sample, as if that value had been held
   forever (scipy's `lfilter_zi`), so a high-pass does not ring from the
   stream's offset; data that is far from constant there still shows a short

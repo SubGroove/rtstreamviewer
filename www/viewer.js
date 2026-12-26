@@ -57,7 +57,7 @@
 //
 // Copyright 2026 Chad Trabant
 
-import { baseId, codesPattern, compactPatterns, discover, labelOf, splitId, streamPattern } from "./lib/seedlink.js";
+import { HistoryProgress, baseId, codesPattern, compactPatterns, discover, expectedEnd, labelOf, splitId, streamPattern } from "./lib/seedlink.js";
 import { Plot, colorList, formatLocalTime, formatTime, zoneName } from "./lib/plot.js";
 import { SpectrogramTape, TapeFiller } from "./lib/spectrogram.js";
 import { HeliData, Helicorder, Snippet, SnippetData, heliColumnMs, lineLayout } from "./lib/helicorder.js";
@@ -332,6 +332,7 @@ class Source {
   reset() {
     this.status = "idle"; // idle, loading, ok or err
     this.loaded = false; // the stream list is in
+    this.listedAt = 0; // when it came, ms
     this.version = 0; // SeedLink major version spoken by the server, 0 if unknown
     this.pipeline = false; // the server takes commands without waiting for replies
     this.streams = []; // [{id, base, label, station, rest, format, end}]
@@ -1453,7 +1454,7 @@ function cardState(src) {
   const feed = viewer.feeds.get(src.id);
   if (feed) {
     const detail = feed.detail;
-    if (detail) return { kind: "err", text: "Reconnecting", title: detail };
+    if (detail) return { kind: "err", text: feed.failed.size ? "Authentication failed" : "Reconnecting", title: detail };
     const states = [...feed.links.values()];
     if (states.every(Boolean)) return { kind: "ok live", text: "Streaming", quiet: true };
     return { kind: "warn", text: "Connecting…" };
@@ -1811,14 +1812,16 @@ class Feed {
     this.linkList = []; // [{label, ids}]: the connections
     this.links = new Map(); // label -> connected
     this.details = new Map(); // label -> why it is not connected
+    this.failed = new Set(); // labels whose credentials were refused: they don't connect again
+    this.refused = new Map(); // label -> what the server refused on its connection
     this.keys = []; // the streams asked for, sorted
     this.startMs = 0; // the start of the history asked for
   }
 
   /// Whether a new selection of its server can be taken without starting
-  /// again: the same address, protocol and credentials
+  /// again: the same address, protocol and credentials, not refused since
   matches(src) {
-    return this.url === src.url && this.version === src.version && this.auth === src.authCommand();
+    return !this.failed.size && this.url === src.url && this.version === src.version && this.auth === src.authCommand();
   }
 
   /// The first reason a connection is down, if any
@@ -1835,6 +1838,8 @@ class Feed {
       if (!labels.has(label)) {
         this.links.delete(label);
         this.details.delete(label);
+        this.failed.delete(label);
+        this.refused.delete(label);
       }
     }
     for (const label of labels) if (!this.links.has(label)) this.links.set(label, false);
@@ -1883,9 +1888,18 @@ class Feed {
       else if (m.type === "status") {
         this.links.set(m.label, m.connected);
         this.details.set(m.label, m.connected ? "" : m.detail || "");
+        if (!m.connected) this.refused.delete(m.label); // a new connection asks again
+        const failed = this.failed.has(m.label);
+        if (m.failed) this.failed.add(m.label);
+        else this.failed.delete(m.label);
         v.showState();
+        if (failed !== m.failed) updateSelCount(); // View starts it again
       } else if (m.type === "log") debugLog(this.url, m.name, m.text, m.timeMs);
-      else if (m.type === "error") v.onError(v.feeds.size > 1 ? `${this.src.host}: ${m.text}` : m.text);
+      else if (m.type === "fill-end") v.endFill(m.id, m.ids.map((id) => keyOf(this.src.id, id)));
+      else if (m.type === "error") {
+        if (m.refused) this.refused.set(m.label, [...(this.refused.get(m.label) || []), m.text]);
+        v.onError(v.feeds.size > 1 ? `${this.src.host}: ${m.text}` : m.text);
+      }
     };
     worker.onerror = (e) => {
       console.error(e);
@@ -1938,6 +1952,8 @@ class Feed {
     this.ready = false;
     this.links.clear();
     this.details.clear();
+    this.failed.clear();
+    this.refused.clear();
   }
 }
 
@@ -1960,6 +1976,7 @@ class Viewer {
     this.helis = new Map(); // stream key -> {data, gain, history, partial}, once opened
     this.historyIds = new Map(); // history request id -> stream key
     this.nextHistory = 1;
+    this.nextFill = 1;
     this.heli = null; // the Helicorder drawing the shown tab
     this.zoomDialog = null; // the popup for a closer look
     this.zoomTimer = null; // to load what its view moved to
@@ -2042,7 +2059,7 @@ class Viewer {
       this.syncKeys();
     }
     // a new feed reads the window's history on its own connections
-    this.trackBackfill(fresh, startMs, false);
+    this.trackBackfill(fresh, startMs);
     this.syncKeys();
     if (first) {
       // helicorders from the URL, for streams asked for
@@ -2129,22 +2146,23 @@ class Viewer {
     this.removeKeys(removed);
     const now = Date.now();
     const startMs = now - this.windowMs;
-    // the streams with data in the window, from the server's list
-    const filling = this.trackBackfill(added, startMs, true);
-    feed.reselect(links, now, { links: linksOf(filling.map(idOf), feed.version), startMs, endMs: now });
+    // a feed not ready yet reads the history on its own connections
+    const id = feed.ready ? this.nextFill++ : null;
+    const filling = this.trackBackfill(added, startMs, id);
+    feed.reselect(links, now, { id, links: linksOf(filling.map(idOf), feed.version), startMs, endMs: now });
     this.syncKeys();
     return added.length > 0;
   }
 
-  /// History progress for streams asked for from startMs; `refetch` when it
-  /// comes under live data (spectrogram tapes are made again once it is
-  /// in).  Returns the streams with data in the window.
-  trackBackfill(keys, startMs, refetch) {
+  /// History progress for streams asked for from startMs; `fill`: the id of
+  /// the time window it comes in, under live data (spectrogram tapes are made
+  /// again once it is in), or null.  Returns the streams with data to load.
+  trackBackfill(keys, startMs, fill = null) {
     if (!keys.length) return [];
     let filling;
-    if (this.backfill) filling = this.backfill.add(keys, startMs);
+    if (this.backfill) filling = this.backfill.addKeys(keys, startMs, fill);
     else {
-      const backfill = new Backfill(keys, startMs);
+      const backfill = new Backfill(keys, startMs, fill);
       if (backfill.empty) return [];
       this.backfill = backfill;
       this.head.append(backfill.element());
@@ -2152,7 +2170,7 @@ class Viewer {
     }
     // history arriving under live data would break the tapes' runs: they
     // are made again from the samples once it is in
-    if (refetch && filling.length) this.refetching = true;
+    if (fill !== null && filling.length) this.refetching = true;
     if (this.backfill.complete) this.endBackfill();
     else this.backfill.render();
     return filling;
@@ -2318,8 +2336,19 @@ class Viewer {
     else if (up === states.length) {
       if (this.backfill) setState("warn", "Loading history");
       else setState("ok", "Streaming");
-      message("");
+      const refused = this.refusedText();
+      message(refused, !!refused);
     } else setState("warn", up ? `Connecting (${up}/${states.length})` : "Connecting");
+  }
+
+  /// What the servers refused on the connections now up, "" for nothing: said
+  /// as long as they are, since the streams it names stay without data
+  refusedText() {
+    const all = [...this.feeds.values()].flatMap((f) =>
+      [...f.refused.values()].flat().map((text) => (this.feeds.size > 1 ? `${f.src.host}: ${text}` : text)),
+    );
+    const more = all.length - REFUSED_SHOWN;
+    return all.slice(0, REFUSED_SHOWN).join("; ") + (more > 0 ? `; and ${more.toLocaleString()} more refused` : "");
   }
 
   onError(text) {
@@ -2364,8 +2393,9 @@ class Viewer {
       // re-sent history mixed with live records would break a tape's runs:
       // the tapes are made again from the samples once history is in;
       // one still being filled takes this record from the samples
-      if (!this.refetching && !this.filler.has(r.key)) trace.tape?.feed(r);
-      if (this.backfill?.update(r.key, r.startMs + ((r.samples.length - 1) * 1000) / r.rate)) progressed = true;
+      const fill = r.fill ?? null;
+      if (!this.refetching && fill === null && !this.filler.has(r.key)) trace.tape?.feed(r);
+      if (lead <= AHEAD_MS && this.backfill?.update(r.key, now + lead, fill)) progressed = true;
     }
     if (this.backfill?.complete) this.endBackfill();
     else if (progressed) this.backfill?.render();
@@ -2391,12 +2421,23 @@ class Viewer {
   tickBackfill() {
     const b = this.backfill;
     if (!b) return;
-    if (this.allLinks().some((up) => !up)) b.lastProgress = Date.now();
+    // one whose credentials were refused is not coming up
+    const waiting = (f) => [...f.links].some(([label, up]) => !up && !f.failed.has(label));
+    if ([...this.feeds.values()].some(waiting)) b.lastProgress = Date.now();
     else if (Date.now() - b.lastProgress > BACKFILL_STALL_MS) {
       this.endBackfill();
       return;
     }
     b.render();
+  }
+
+  /// A time window for streams added has brought all it will
+  endFill(id, keys) {
+    const b = this.backfill;
+    if (!b) return;
+    for (const key of keys) b.finish(key, id);
+    if (b.complete) this.endBackfill();
+    else b.render();
   }
 
   endBackfill() {
@@ -3353,83 +3394,36 @@ class Viewer {
 }
 
 const BACKFILL_STALL_MS = 10000;
+const REFUSED_SHOWN = 3; // refusals written out in the message line at most
 const ZOOM_REST_MS = 200; // a closer look's view at rest this long loads what it lacks
 const ZOOM_KEEP_MS = 36e5; // samples kept to either side of a closer look's view
 const HISTORY_STALL_MS = 20000; // a helicorder's history, without data for this long, is done
 
-/// Progress of loading the window's history after View.  Each stream is
-/// filled from the window start toward its latest data time as its
-/// server's list gave it; a stream is done within a second of that time.
-class Backfill {
-  constructor(keys, from) {
+/// Progress of loading the window's history after View (HistoryProgress), and
+/// its strip.  `fill`: the id of the time window that brings it, for streams
+/// added to a server's view, or null for the live connection.  A window is
+/// asked for whatever the server's list says, which is as old as its last load.
+class Backfill extends HistoryProgress {
+  constructor(keys, from, fill = null) {
+    super();
+    this.el = null;
+    this.addKeys(keys, from, fill);
+  }
+
+  /// Streams to load from `from`; returns those with data to load
+  addKeys(keys, from, fill = null) {
     const now = Date.now();
-    this.targets = new Map(); // stream key -> {to, got} in ms, done
+    const loading = [];
     for (const key of keys) {
       const src = sourceOf(key);
       const id = idOf(key);
       if (!src || (labelOf(id) && src.version === 3)) continue; // not requested
-      const s = src.byId.get(id);
-      const to = s?.end ? Math.min(s.end, now) : null;
+      const to = fill !== null ? now : expectedEnd(src.byId.get(id), src.listedAt, now);
       if (to === null || to <= from) continue; // nothing in the window
-      this.targets.set(key, { from, to, got: from, done: false });
+      this.add(key, from, to, fill);
+      loading.push(key);
     }
-    this.done = 0;
-    this.lastProgress = now;
-    this.el = null;
-  }
-
-  /// More streams to fill from `from` (a selection changed while loading);
-  /// returns the ones with data to fill
-  add(keys, from) {
-    const more = new Backfill(keys, from);
-    for (const [key, t] of more.targets) {
-      this.drop(key);
-      this.targets.set(key, t);
-    }
-    if (more.targets.size) this.lastProgress = Date.now();
-    return [...more.targets.keys()];
-  }
-
-  /// A stream no longer selected
-  drop(key) {
-    const t = this.targets.get(key);
-    if (!t) return;
-    if (t.done) this.done -= 1;
-    this.targets.delete(key);
-  }
-
-  get empty() {
-    return this.targets.size === 0;
-  }
-
-  get complete() {
-    return this.done === this.targets.size;
-  }
-
-  /// Record data for a stream up to endMs; true when the done count changed.
-  /// Only a stream still loading counts as progress: live data from streams
-  /// already done must not hold off the stall timeout for ones never sent.
-  update(key, endMs) {
-    const t = this.targets.get(key);
-    if (!t || t.done || endMs <= t.got) return false;
-    t.got = endMs;
-    this.lastProgress = Date.now();
-    if (t.got >= t.to - 1000) {
-      t.done = true;
-      this.done += 1;
-      return true;
-    }
-    return false;
-  }
-
-  fraction() {
-    let got = 0;
-    let total = 0;
-    for (const t of this.targets.values()) {
-      got += Math.min(t.got, t.to) - t.from;
-      total += t.to - t.from;
-    }
-    return total > 0 ? got / total : 1;
+    return loading;
   }
 
   /// The strip shown under the traces' bar
@@ -3548,6 +3542,7 @@ async function listStreams(src) {
       log: (text) => debugLog(url, "stream list", text),
     });
     if (load !== src.loads) return false; // another address or a removal meanwhile
+    src.listedAt = Date.now();
     src.version = found.version;
     src.pipeline = found.pipeline;
     src.filters = found.filters;

@@ -662,13 +662,15 @@ export function commandsV3({ ids, auth = null, endMs = null }, resumeAt, startMs
 /// hours of data.
 ///
 /// options: {url, version (3|4), pipeline, ids, label, auth, agent, mseed,
-///           onRecord(record|null, bytes), onStatus({connected, detail}),
-///           onError(text), endMs, onEnd(), log(text)}
+///           onRecord(record|null, bytes), onStatus({connected, detail, failed}),
+///           onError(text, {refused}), endMs, onEnd(), log(text)}
+/// `failed`: the credentials were refused, and it does not try again;
+/// `refused`: the server refused a command, and the session goes on without.
 /// `log`, when given, is told of the connections and the commands and replies
 /// on them, credentials masked, and of the data only how many packets came in
 /// each TALLY_MS, none included, and since the last count when it closes.
-/// With `endMs` it reads a time window: it ends (onEnd) at a record reaching
-/// endMs, at the server's END, or when the server closes the connection
+/// With `endMs` it reads a time window: it ends (onEnd) once every stream has
+/// a record reaching endMs (one dated ahead of the clock doesn't count), at the server's END, or when the server closes the connection
 /// once data has flowed (it ends a window by closing), rather than
 /// reconnecting.
 /// With `pipeline` (see discover), up to PIPELINE commands are sent ahead
@@ -686,6 +688,7 @@ export class SeedLinkSession {
     this.ends = new Map(); // stream -> end of its latest record, ms
     this.startMs = 0; // where a station not yet read starts
     this.lookbackMs = Infinity; // how far back a live session reaches, set by start
+    this.reached = new Set(); // streams read to a window's end
     this.streaming = false; // a window's data has started flowing
     this.generation = 0; // bumped by reselect: an older connect gives up
   }
@@ -812,11 +815,13 @@ export class SeedLinkSession {
         const r = await wire.line();
         if (r === "OK") continue;
         if (c.startsWith("AUTH")) {
-          this.o.onError(`Authentication failed: ${r}`);
+          const detail = `Authentication failed: ${r}`;
+          this.o.onError(detail);
           this.stop();
+          this.o.onStatus({ connected: false, detail, failed: true });
           return;
         }
-        this.o.onError(`${c}: ${r}`);
+        this.o.onError(`${c}: ${r}`, { refused: true });
       }
       wire.send("END");
       this.streaming = true;
@@ -910,6 +915,91 @@ export class SeedLinkSession {
     }
     this.backoff = RECONNECT_MIN_MS;
     this.o.onRecord(rec, f.payload.length);
-    if (rec && this.o.endMs != null && rec.endMs >= this.o.endMs) this.finish();
+    if (rec && this.o.endMs != null && rec.endMs >= this.o.endMs && rec.endMs <= Date.now() + FUTURE_MS) {
+      this.reached.add(rec.key);
+      if (this.o.ids.every((id) => this.reached.has(baseId(id)))) this.finish();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- progress
+
+const LIST_SLACK_MS = 1000; // a stream this near its listed end is in
+
+/// Where a stream's data is expected to end now, ms: its end when the server
+/// listed it (listedAt), and for a stream not idle then as much later as the
+/// list is old; null when the list gave none
+export function expectedEnd({ end = null, idle = false } = {}, listedAt, now = Date.now()) {
+  if (end === null) return null;
+  return Math.min(now, idle ? end : end + Math.max(0, now - listedAt));
+}
+
+/// How far the history of some streams has loaded, each from `from` to `to`
+/// (ms).  History read by the live connection is in when a record nears
+/// `to`, the end expected.  That of streams added to a view comes in a time
+/// window of its own, `fill` its id: only the window's records count, since
+/// live ones arrive before it is in, and it is in at a record reaching `to`
+/// or when the window ends (finish).
+export class HistoryProgress {
+  constructor() {
+    this.targets = new Map(); // key -> {from, to, got, fill, done}
+    this.done = 0;
+    this.lastProgress = Date.now();
+  }
+
+  /// Load a stream (anew)
+  add(key, from, to, fill = null) {
+    this.drop(key);
+    this.targets.set(key, { from, to, got: from, fill, done: false });
+    this.lastProgress = Date.now();
+  }
+
+  /// A stream no longer selected
+  drop(key) {
+    const t = this.targets.get(key);
+    if (!t) return;
+    if (t.done) this.done -= 1;
+    this.targets.delete(key);
+  }
+
+  get empty() {
+    return this.targets.size === 0;
+  }
+
+  get complete() {
+    return this.done === this.targets.size;
+  }
+
+  /// Record data for a stream up to endMs, from time window `fill` or live
+  /// (null); true when the done count changed.  Only a stream still loading
+  /// counts as progress: data from streams already done must not hold off
+  /// the stall timeout for ones never sent.
+  update(key, endMs, fill = null) {
+    const t = this.targets.get(key);
+    if (!t || t.done || t.fill !== fill || endMs <= t.got) return false;
+    t.got = endMs;
+    this.lastProgress = Date.now();
+    if (endMs < t.to - (fill === null ? LIST_SLACK_MS : 0)) return false;
+    return this.finish(key, fill);
+  }
+
+  /// No more is coming for a stream from time window `fill`; true when the
+  /// done count changed
+  finish(key, fill) {
+    const t = this.targets.get(key);
+    if (!t || t.done || t.fill !== fill) return false;
+    t.done = true;
+    this.done += 1;
+    return true;
+  }
+
+  fraction() {
+    let got = 0;
+    let total = 0;
+    for (const t of this.targets.values()) {
+      got += (t.done ? t.to : Math.min(t.got, t.to)) - t.from;
+      total += t.to - t.from;
+    }
+    return total > 0 ? got / total : 1;
   }
 }

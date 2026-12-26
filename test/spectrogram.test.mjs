@@ -190,3 +190,27 @@ test("a tape dropped or replaced is never finished", () => {
   f.step(Infinity);
   assert.deepEqual(finished, [c]);
 });
+
+test("a rate that varies a little goes on in the same tape, its columns at the records' times", () => {
+  const tape = new SpectrogramTape(5 * 60e3);
+  let startMs = 0;
+  // 5 parts in 100,000 off the first record's on average: 15 ms in 5 minutes
+  for (let i = 0; i < 75; i++) {
+    const rate = i ? 100.005 + (i % 2 ? 0.001 : -0.001) : 100;
+    tape.feed({ startMs, rate, samples: Float64Array.from({ length: 400 }, () => Math.random() - 0.5) });
+    startMs += 400000 / rate;
+  }
+  const ks = columns(tape);
+  assert.ok(ks.length > 200, `${ks.length} columns`);
+  ks.slice(1).forEach((k, i) => assert.equal(k, ks[i] + 1));
+  // a day of it does not drift away
+  for (let i = 0; i < 21600; i++) {
+    tape.feed({ startMs, rate: 100.005, samples: new Float64Array(400) });
+    startMs += 400000 / 100.005;
+  }
+  const end = (tape.runStart + (tape.len - tape.skip) / tape.sr) * 1000;
+  assert.ok(Math.abs(end - startMs) < 1000 * tape.hopSec, `${end - startMs} ms off`);
+  // another rate starts anew
+  tape.feed({ startMs, rate: 50, samples: new Float64Array(400) });
+  assert.equal(tape.sr, 50);
+});

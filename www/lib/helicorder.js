@@ -29,7 +29,7 @@
 // Copyright 2026 Chad Trabant
 
 import { Level, columnMs } from "./trace.js";
-import { FilterRun, settleMs } from "./filter.js";
+import { FilterRun, sameRate, settleMs } from "./filter.js";
 import {
   DOUBLE_MS,
   DRAG_PX,
@@ -169,7 +169,7 @@ export class HeliData extends Level {
     if (this.head === undefined) {
       this.head = null;
       const h = this.historyRun;
-      if (h.applicable && Math.abs(h.rate - rate) <= 1e-9 * rate && Math.abs(h.nextMs - t) <= dt / 2) {
+      if (h.applicable && sameRate(rate, h.rate) && Math.abs(h.nextMs - t) <= dt / 2) {
         this.liveRun.setState(h.state());
         return;
       }
@@ -194,7 +194,7 @@ export class HeliData extends Level {
     if (!head?.records.length || !h.applicable) return;
     const first = head.records[0];
     const dt = 1000 / first.rate;
-    if (Math.abs(h.rate - first.rate) > 1e-9 * first.rate || Math.abs(h.nextMs - head.startMs) > dt / 2) return;
+    if (!sameRate(first.rate, h.rate) || Math.abs(h.nextMs - head.startMs) > dt / 2) return;
     const w = this.colMs;
     const kA = Math.floor(head.startMs / w);
     const last = head.records[head.records.length - 1];
@@ -1181,7 +1181,7 @@ export class Snippet {
     const { data, t0, t1 } = this;
     const tape = new SpectrogramTape(t1 - t0, SNIP_STEP);
     for (const c of data.chunks) {
-      if (tape.sr !== c.rate) tape.init(c.rate);
+      if (!sameRate(c.rate, tape.sr)) tape.init(c.rate);
       // half an FFT more at each end, for columns up to the edges
       const pad = tape.n / 2;
       const dt = 1000 / c.rate;

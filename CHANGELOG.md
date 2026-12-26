@@ -22,6 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page when many traces are shown: they fill in progressively, those in view first, and
   are computed faster.
 
+### Fixed
+
+- Streams added to a view some time after the server's stream list was loaded show their
+  history for the whole Time range: it could be missing, or stop short of the live data.
+- One station with its clock ahead no longer cuts short the history of the streams added
+  with it.
+- What a server refuses, such as a station the user may not read, stays in the message line
+  instead of being cleared as soon as the data starts.
+- When a server refuses the credentials on a reconnect, such as an expired token, the server's
+  card and the status say so instead of "Connecting…", and **View selected** tries again.
+- Spectrograms and filters work for stations whose sample rate varies slightly from record to
+  record: the spectrogram stayed all but empty, and the filter started again at every record.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
