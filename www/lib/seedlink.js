@@ -670,9 +670,10 @@ export function commandsV3({ ids, auth = null, endMs = null }, resumeAt, startMs
 /// on them, credentials masked, and of the data only how many packets came in
 /// each TALLY_MS, none included, and since the last count when it closes.
 /// With `endMs` it reads a time window: it ends (onEnd) once every stream has
-/// a record reaching endMs (one dated ahead of the clock doesn't count), at the server's END, or when the server closes the connection
-/// once data has flowed (it ends a window by closing), rather than
-/// reconnecting.
+/// a record reaching endMs (one dated ahead of the clock doesn't count), at the server's END, or when a
+/// connection closes having brought nothing new.  A server ends a window by
+/// closing, which looks the same as a connection lost: after one that
+/// brought data it connects again, for what may be left.
 /// With `pipeline` (see discover), up to PIPELINE commands are sent ahead
 /// of their replies, so selecting many stations takes few round trips.
 export class SeedLinkSession {
@@ -689,7 +690,9 @@ export class SeedLinkSession {
     this.startMs = 0; // where a station not yet read starts
     this.lookbackMs = Infinity; // how far back a live session reaches, set by start
     this.reached = new Set(); // streams read to a window's end
-    this.streaming = false; // a window's data has started flowing
+    this.streaming = false; // this connection was asked for its data
+    this.progressed = false; // and brought data later than any before
+    this.readTo = new Map(); // `ends` when this connection was made
     this.generation = 0; // bumped by reselect: an older connect gives up
   }
 
@@ -778,6 +781,8 @@ export class SeedLinkSession {
     if (!this.running) return;
     const { url, version, mseed } = this.o;
     const generation = this.generation;
+    this.streaming = this.progressed = false;
+    this.readTo = new Map(this.ends);
     this.o.onStatus({ connected: false });
     let wire;
     try {
@@ -793,8 +798,9 @@ export class SeedLinkSession {
     this.wire = wire;
     wire.onclose = (e) => {
       if (this.wire !== wire) return;
-      if (this.o.endMs != null && this.streaming) this.finish();
-      else this.retry(e);
+      if (this.o.endMs == null || !this.streaming) this.retry(e);
+      else if (this.progressed) this.retry(null); // the end of the window, or a connection lost
+      else this.finish();
     };
     try {
       if (version === 4) {
@@ -912,9 +918,12 @@ export class SeedLinkSession {
     // the clock (a station's clock gone wrong) is no place to resume from
     if (rec && rec.endMs <= Date.now() + FUTURE_MS && !(rec.endMs <= this.ends.get(rec.key))) {
       this.ends.set(rec.key, rec.endMs);
+      this.progressed = true;
     }
     this.backoff = RECONNECT_MIN_MS;
-    this.o.onRecord(rec, f.payload.length);
+    // a v3 window resumes by time, so its server sends some records again
+    const again = rec && this.o.endMs != null && this.o.version === 3 && rec.endMs <= this.readTo.get(rec.key);
+    if (!again) this.o.onRecord(rec, f.payload.length);
     if (rec && this.o.endMs != null && rec.endMs >= this.o.endMs && rec.endMs <= Date.now() + FUTURE_MS) {
       this.reached.add(rec.key);
       if (this.o.ids.every((id) => this.reached.has(baseId(id)))) this.finish();

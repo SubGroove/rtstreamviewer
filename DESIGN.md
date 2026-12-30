@@ -659,8 +659,11 @@ length (`lineLayout`), the newest at the bottom.
   split, skipping ones sent again after a reconnect, and `append` only
   samples from it on, so the two never count a sample twice. A server ends a
   window with `END` and closes the connection once a packet past its end
-  arrives, so the session ends at a record reaching the end, at `END`, or
-  when the server closes after data has flowed, rather than reconnecting;
+  arrives, so the session ends at a record reaching the end or at `END`. A
+  close alone may as well be a connection lost: when the connection brought
+  data later than any before, the session connects again and resumes, and
+  when one brings nothing new it ends (v3 resumes by time: records it read
+  already are dropped);
   the page also gives up after 20 s without history (a stream the server
   holds nothing more of). A span or line length change rebuilds the
   helicorder and asks again, back from its earliest sample, or for the whole span

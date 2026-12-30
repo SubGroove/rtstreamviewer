@@ -311,18 +311,78 @@ test("a time window ends at a record reaching its end", async () => {
   assert.equal(session.running, false);
 });
 
-test("a time window ends at the server's END or its closing, without reconnecting", async () => {
+/// Answer a connection's commands up to END, and let it stream
+async function answer(ws) {
+  await tick();
+  for (let answered = 0; !ws.sent.includes("END"); ) {
+    await tick();
+    while (answered < ws.sent.length && ws.sent[answered] !== "END") {
+      answered++;
+      ws.reply("OK");
+    }
+  }
+  await tick();
+}
+
+test("a time window ends at the server's END, or at a close that brought nothing", async () => {
   let w = await windowSession();
   w.frame(2);
   w.ws.reply("END");
   assert.equal(w.got.ends, 1);
   assert.equal(w.session.running, false);
   w = await windowSession();
-  w.frame(2);
   w.ws.onclose?.();
   await tick();
   assert.equal(w.got.ends, 1);
   assert.equal(w.session.running, false, "no reconnect");
+});
+
+test("a time window whose connection is lost resumes, until one brings nothing new", async () => {
+  const { session, ws, got, frame } = await windowSession();
+  frame(2);
+  frame(4);
+  ws.onclose({ code: 1006, reason: "" });
+  assert.equal(got.ends, 0);
+  clearTimeout(session.timer); // not waiting out the backoff
+  session.connect();
+  await tick();
+  const second = FakeSocket.last;
+  assert.notEqual(second, ws);
+  second.onclose(); // lost before the data was asked for: not the end
+  assert.equal(got.ends, 0);
+  clearTimeout(session.timer);
+  session.connect();
+  await tick();
+  const third = FakeSocket.last;
+  await answer(third);
+  assert.match(third.sent.find((c) => c.startsWith("DATA")), /^DATA 5 2026-01-01T00:00:00 /);
+  third.onclose({ code: 1000, reason: "" });
+  assert.equal(got.ends, 1);
+  assert.equal(session.running, false);
+  assert.equal(got.records.length, 2);
+});
+
+test("a resumed v3 time window drops the records it read already", () => {
+  const got = [];
+  const session = new SeedLinkSession({
+    version: 3,
+    ids: [IDS[0]],
+    endMs: END_MS,
+    mseed: { decodeRecord: (rec) => rec },
+    onRecord: (r) => got.push(r.endMs),
+    onError: () => {},
+  });
+  session.running = true;
+  const record = (minutes) => session.onFrame({ seq: 1, payload: { key: IDS[0], endMs: START + minutes * 60e3, length: 1 } });
+  record(2);
+  record(4);
+  session.readTo = new Map(session.ends); // as connect does
+  session.progressed = false;
+  record(4);
+  assert.equal(session.progressed, false, "nothing new");
+  record(6);
+  assert.equal(session.progressed, true);
+  assert.deepEqual(got, [2, 4, 6].map((m) => START + m * 60e3));
 });
 
 test("stream patterns select labeled copies only by their label", () => {

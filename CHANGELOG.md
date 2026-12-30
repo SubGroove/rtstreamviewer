@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already sent: they show the first data received.
 - Amplitude labels of data far from zero, such as raw counts with a large offset, no longer all
   read the same.
+- A connection lost while history loads no longer leaves the rest out, as a gap in a
+  helicorder or a closer look: it is asked for again from where it stopped.
 
 ## [0.5.0] - 2026-12-25
 
