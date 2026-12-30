@@ -136,33 +136,35 @@ function biquad(kind, f, rate, q) {
 /// Whether a corner (Hz, or null) can apply at a sample rate
 const fitsRate = (f, rate) => f !== null && f < MAX_CORNER * rate;
 
-const designs = new Map(); // "id@rate" -> sections or null
+/// Whether any part of a filter can apply at a sample rate: a band-pass with
+/// its low corner too high would pass nothing useful
+export const filterApplies = (spec, rate) => !!spec && rate > 0 && fitsRate(spec.kind === "lp" ? spec.hi : spec.lo, rate);
+
+const MAX_DESIGNS = 256; // kept: a rate measured anew for each record makes many
+const designs = new Map(); // "id@rate" -> sections
 
 /// A filter's sections at a sample rate: a Float64Array of [b0, b1, b2,
 /// a1, a2] rows, or null when no part of it can apply (every corner at or
 /// above MAX_CORNER of the rate).  A band-pass whose high corner is too
 /// high is a high-pass.
 export function design(spec, rate) {
-  if (!spec || !(rate > 0)) return null;
+  if (!filterApplies(spec, rate)) return null;
   const key = `${spec.id}@${rate}`;
   if (designs.has(key)) return designs.get(key);
   const rows = [];
   const fits = (f) => fitsRate(f, rate);
   if (fits(spec.lo)) for (const q of Q4) rows.push(...biquad("hp", spec.lo, rate, q));
   if (fits(spec.hi)) for (const q of Q4) rows.push(...biquad("lp", spec.hi, rate, q));
-  // a band-pass with its low corner too high would pass nothing useful
-  const sos = rows.length && !(spec.kind === "bp" && !fits(spec.lo)) ? Float64Array.from(rows) : null;
+  const sos = Float64Array.from(rows);
+  if (designs.size >= MAX_DESIGNS) designs.clear();
   designs.set(key, sos);
   return sos;
 }
 
-/// Whether a filter can be applied at a sample rate
-export const filterApplies = (spec, rate) => design(spec, rate) !== null;
-
 /// How long a run's start rings, in ms: SETTLE_PERIODS periods of the
 /// filter's lowest corner that applies at the rate; 0 when none applies
 export function settleMs(spec, rate) {
-  if (!design(spec, rate)) return 0;
+  if (!filterApplies(spec, rate)) return 0;
   const f = fitsRate(spec.lo, rate) ? spec.lo : spec.hi;
   return (SETTLE_PERIODS * 1000) / f;
 }

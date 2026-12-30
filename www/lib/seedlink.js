@@ -50,7 +50,8 @@ export function labelOf(id) {
 
 /// The RegExp source for a glob: * any run of characters, ? one, and
 /// [abc], [a-z] or [!abc] (also [^abc]) one of a set; `any` is what a
-/// wildcard may stand for.  A [ without its ] is literal.
+/// wildcard may stand for.  A [ without its ] is literal, and a range the
+/// wrong way round ([Z-A]) holds no characters.
 function globSource(glob, any = ".") {
   const esc = (c) => c.replace(/[.+^${}()|[\]\\*?\-]/g, "\\$&");
   let out = "";
@@ -67,8 +68,14 @@ function globSource(glob, any = ".") {
       let set = glob.slice(i + 1, end);
       const negate = set[0] === "!" || set[0] === "^";
       if (negate) set = set.slice(1);
-      // ranges kept, everything else literal
-      const body = [...set].map((ch, k, all) => (ch === "-" && k > 0 && k < all.length - 1 ? "-" : esc(ch))).join("");
+      // ranges kept, everything else literal; [] matches nothing in a RegExp, [^] anything
+      let body = "";
+      for (let k = 0; k < set.length; k++) {
+        if (set[k + 1] === "-" && k + 2 < set.length) {
+          if (set[k] <= set[k + 2]) body += `${esc(set[k])}-${esc(set[k + 2])}`;
+          k += 2;
+        } else body += esc(set[k]);
+      }
       // a set stands for one character a wildcard could: never ":" in a stream pattern
       const exclude = any === "." ? "" : any.slice(2, -1);
       out += negate ? `[^${body}${exclude}]` : exclude ? `(?:(?![${exclude}])[${body}])` : `[${body}]`;

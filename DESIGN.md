@@ -295,7 +295,9 @@ WebSocket --> worker.js: SeedLinkSession (seedlink.js) --> decodeRecord (mseed.j
   libmseed reads it. Integer samples stay Int32Array (exact, 4 bytes). As
   in libmseed, a Steim record's last sample differing from its Xn is kept
   (libmseed only warns: some dataloggers write Xn wrong); a sample count
-  other than the header's is an error.
+  other than the header's is an error. Samples that are NaN or infinite, which float
+  encodings can hold, become gaps: the worker cuts a record at them (`finiteRuns`), since
+  one would make every later filtered value, and any mean or spectrum over it, NaN.
 
 ### Debug log
 
@@ -593,7 +595,7 @@ either side of the list (`filterControl` in `viewer.js`).
   (RBJ's forms, a bilinear transform with the corner prewarped, so -3 dB falls
   on the corner); a band-pass is a high-pass then a low-pass, in direct form II
   transposed, in doubles. Sections are designed per filter and sample rate,
-  and cached. A corner at 0.45 of the rate or above is left out (a band-pass
+  and cached (up to 256). A corner at 0.45 of the rate or above is left out (a band-pass
   becomes a high-pass); a filter with nothing left passes the samples as they
   are, and the trace's name is marked "unfiltered".
 - **Runs.** `FilterRun` carries the filter's state from record to record

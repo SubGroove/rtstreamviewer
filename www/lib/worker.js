@@ -94,20 +94,20 @@ function queue(record, label, size, history = null, fill = undefined) {
   packets += 1;
   bytes += size;
   if (record) {
-    const r = {
-      key: label ? `${record.key}:${label}` : record.key,
-      startMs: record.startMs,
-      rate: record.rate,
-      samples: record.samples,
+    // samples that are not finite become gaps
+    const records = mseed.finiteRuns(record).map(({ key, startMs, rate, samples }) => ({
+      key: label ? `${key}:${label}` : key,
+      startMs,
+      rate,
+      samples,
       fill,
-    };
+    }));
     if (history === null) {
-      pending.push(r);
+      pending.push(...records);
       liveRecords += 1;
-    }
-    else {
+    } else {
       if (!historyPending.has(history)) historyPending.set(history, []);
-      historyPending.get(history).push(r);
+      historyPending.get(history).push(...records);
     }
   }
   if (!timer) timer = setTimeout(flush, FLUSH_MS);

@@ -2,7 +2,7 @@
 // helicorders and snippets
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FILTERS, FilterRun, design, filterApplies, filterStops, parseFilter, rangeFilter, sameRate, stopsOf } from "../www/lib/filter.js";
+import { FILTERS, FilterRun, design, filterApplies, filterStops, parseFilter, rangeFilter, sameRate, settleMs, stopsOf } from "../www/lib/filter.js";
 import { TraceData } from "../www/lib/trace.js";
 import { HeliData, SnippetData } from "../www/lib/helicorder.js";
 
@@ -361,4 +361,18 @@ test("overlaps are filtered again when history joins the samples under them", ()
   assert.equal(d.append(T0, rate, y.slice(0, 1000)), true);
   const c = d.overlaps()[0].chunks[0];
   for (let i = 0; i < 90; i++) assert.equal(c.out[i], d.valueAt(c.startMs + i * dt).value);
+});
+
+test("whether a filter applies agrees with its design, around the highest corner", () => {
+  for (const id of ["hp9", "lp9", "bp1-9", "bp9-12"]) {
+    const spec = parseFilter(id);
+    for (const rate of [0, 1, 19.9, 20, 20.1, 26, 27, 100]) {
+      const applies = design(spec, rate) !== null;
+      assert.equal(filterApplies(spec, rate), applies, `${id} at ${rate}`);
+      assert.equal(settleMs(spec, rate) > 0, applies, `${id} at ${rate}`);
+    }
+  }
+  assert.ok(!filterApplies(parseFilter("bp9-12"), 20), "a band-pass without its low corner");
+  assert.ok(filterApplies(parseFilter("bp1-9"), 19), "one without its high corner is a high-pass");
+  assert.equal(filterApplies(null, 100), false);
 });

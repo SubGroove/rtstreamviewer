@@ -414,6 +414,11 @@ test("stream patterns take [sets], never matching the label's colon", () => {
   assert.ok(!streamPattern("IU_ANMO_00_B_H_Z[:]LL").test(`${id}:LL`), "a set never matches :");
   assert.ok(!streamPattern("IU_ANMO_00_B_H_Z[!X]LL").test(`${id}:LL`), "nor a negated one");
   assert.ok(streamPattern("IU_ANMO_00_B_H_Z[").test(`${id}[`), "an unclosed [ is literal");
+  assert.ok(!streamPattern("IU_ANMO_00_B_H_[Z-N]").test(id), "a range the wrong way round holds nothing");
+  assert.ok(streamPattern("IU_ANMO_00_B_H_[Z-NZ]").test(id), "beside others");
+  assert.ok(streamPattern("IU_ANMO_00_B_H_[!Z-N]").test(id), "negated, anything");
+  assert.ok(!streamPattern("IU_ANMO_00_B_H_Z[!Z-N]LL").test(`${id}:LL`), "but :");
+  assert.ok(streamPattern("IU_ANMO_00_B_H_[-Z]").test("IU_ANMO_00_B_H_-"), "a - at an end is literal");
 });
 
 test("codesPattern builds a stream pattern from the codes", () => {

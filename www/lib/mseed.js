@@ -52,22 +52,27 @@ function v2LittleEndian(dv) {
 }
 
 /// The blockettes of a miniSEED 2 record that are within `bytes`:
-/// {b1000: {encoding, bigEndian, recordLength}, b1001: {usec}, b100: {rate}}
+/// {b1000: {encoding, bigEndian, recordLength}, b1001: {usec}, b100: {rate},
+/// partial: the chain goes on past them}
 function v2Blockettes(bytes, dv, le) {
   const found = {};
   let off = dv.getUint16(46, le);
   const count = bytes[39];
-  for (let i = 0; i < count && off >= 48 && off + 4 <= bytes.length; i++) {
+  for (let i = 0; i < count && off >= 48; i++) {
+    if (off + 8 > bytes.length) {
+      found.partial = true;
+      break;
+    }
     const type = dv.getUint16(off, le);
-    if (type === 1000 && off + 8 <= bytes.length) {
+    if (type === 1000) {
       found.b1000 = {
         encoding: bytes[off + 4],
         bigEndian: bytes[off + 5] === 1,
         recordLength: 2 ** bytes[off + 6],
       };
-    } else if (type === 1001 && off + 8 <= bytes.length) {
+    } else if (type === 1001) {
       found.b1001 = { usec: dv.getInt8(off + 5) };
-    } else if (type === 100 && off + 8 <= bytes.length) {
+    } else if (type === 100) {
       found.b100 = { rate: dv.getFloat32(off + 4, le) };
     }
     const next = dv.getUint16(off + 2, le);
@@ -88,20 +93,19 @@ export function recordLength(bytes) {
   }
   if (bytes.length < 48) return null;
   const dv = view(bytes);
-  const le = v2LittleEndian(dv);
-  const firstBlockette = dv.getUint16(46, le);
-  // blockette 1000 is nearly always first, at byte 48: wait for it
-  if (bytes[39] > 0 && firstBlockette >= 48 && bytes.length < firstBlockette + 8) return null;
-  const { b1000 } = v2Blockettes(bytes, dv, le);
-  return b1000 ? b1000.recordLength : 512;
+  const { b1000, partial } = v2Blockettes(bytes, dv, v2LittleEndian(dv));
+  if (b1000) return b1000.recordLength;
+  return partial ? null : 512; // blockette 1000 may be still to come
 }
 
-/// Nominal miniSEED 2 sample rate from the header's factor and multiplier
+/// Nominal miniSEED 2 sample rate from the header's factor and multiplier; a
+/// multiplier of 0 is left out, as in libmseed
 function v2Rate(factor, mult) {
   if (factor > 0 && mult > 0) return factor * mult;
   if (factor > 0 && mult < 0) return -factor / mult;
   if (factor < 0 && mult > 0) return -mult / factor;
   if (factor < 0 && mult < 0) return 1 / (factor * mult);
+  if (mult === 0 && factor !== 0) return factor > 0 ? factor : -1 / factor;
   return 0;
 }
 
@@ -177,6 +181,26 @@ function record(key, startMs, rate, samples, recordLength) {
     endMs: startMs + ((samples.length - 1) * 1000) / rate,
     recordLength,
   };
+}
+
+/// A decoded record as records of finite samples only: itself when all are,
+/// else one for each run between those that are NaN or infinite (a gap to
+/// what draws them; one would spoil every filtered value, mean and spectrum
+/// after it), each with samples of its own.  None when no sample is finite.
+export function finiteRuns(rec) {
+  const y = rec.samples;
+  if (y instanceof Int32Array || y.every(Number.isFinite)) return [rec];
+  const out = [];
+  for (let i = 0; i < y.length; ) {
+    if (!Number.isFinite(y[i])) {
+      i++;
+      continue;
+    }
+    const from = i;
+    while (i < y.length && Number.isFinite(y[i])) i++;
+    out.push(record(rec.key, rec.startMs + (from * 1000) / rec.rate, rec.rate, y.slice(from, i), rec.recordLength));
+  }
+  return out;
 }
 
 /// Samples for an encoding, or null when it is not one we decode.  `le` is

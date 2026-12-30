@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   helicorder or a closer look: it is asked for again from where it stopped.
 - A long stream list on a slow connection no longer fails after 15 seconds while it is still
   arriving.
+- NaN or infinite samples in float data are shown as gaps. One could blank a filtered or
+  demeaned trace and a helicorder, and spoil a spectrogram's colours for good.
+- A stream pattern with a range the wrong way round, such as `BH[Z-N]`, matches nothing instead
+  of keeping every stream from being viewed.
+- Over SeedLink v3, a miniSEED 2 record whose blockette 1000 is not its first no longer can break
+  the connection when it arrives in parts.
+- miniSEED 2 streams with a sample rate multiplier of 0 are shown, at the rate libmseed gives them.
 
 ## [0.5.0] - 2026-12-25
 
