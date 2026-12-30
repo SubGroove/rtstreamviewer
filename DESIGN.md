@@ -268,6 +268,9 @@ WebSocket --> worker.js: SeedLinkSession (seedlink.js) --> decodeRecord (mseed.j
   the worker then sends `fill-end`. A server need not end a window it holds nothing for,
   so the worker ends a fill after 20 s without records, and the page sends
   `fill-stop` when the history progress ends (complete, or 10 s without progress).
+- **Timeouts.** A reply is given up on after 15 s in which nothing arrives, not 15 s in
+  all. The stream list has 60 s: a long one can come as a single WebSocket message, which
+  the browser hands over only when it is whole.
 - **Refusals.** A command refused leaves the session going without what it named; the page
   keeps the replies (`Feed.refused`) and shows them while that connection is up. An `AUTH`
   refused stops the session for good (`failed` in its status), as trying again would

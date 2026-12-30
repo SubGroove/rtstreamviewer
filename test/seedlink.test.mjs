@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as mseed from "../www/lib/mseed.js";
 import {
+  Wire,
   FrameReader,
   HistoryProgress,
   SeedLinkSession,
@@ -894,4 +895,25 @@ test("history in a time window is in by its own records or its end, not by live 
   assert.ok(p.complete);
   p.add("a", START, to, 8); // selected again
   assert.equal(p.complete, false);
+});
+
+test("a reply is waited for while it is arriving, and given up on when nothing comes", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const wire = new Wire({ send() {}, close() {} }, 4, null);
+    const result = (p) => p.then((f) => f.payload.length, (e) => e.message);
+    const bytes = seFrame("J", 1, "", new Uint8Array(300));
+    const slow = result(wire.frame(20000));
+    for (let i = 0; i < bytes.length; i += 100) {
+      mock.timers.tick(15000);
+      wire.ws.onmessage({ data: bytes.slice(i, i + 100).buffer });
+    }
+    assert.equal(await slow, 300);
+    const none = result(wire.frame());
+    mock.timers.tick(15000);
+    assert.equal(await none, "No reply from server");
+    assert.equal(wire.waiters.length, 0);
+  } finally {
+    mock.timers.reset();
+  }
 });

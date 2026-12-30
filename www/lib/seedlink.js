@@ -24,7 +24,8 @@
 //
 // Copyright 2026 Chad Trabant
 
-const REPLY_TIMEOUT_MS = 15000;
+const REPLY_TIMEOUT_MS = 15000; // without a reply, or more of it
+const LIST_TIMEOUT_MS = 60000; // for the stream list: a long one, sent as one message, shows no progress
 const PIPELINE = 32; // commands sent ahead of their replies, when allowed
 const RECONNECT_MIN_MS = 1000;
 const RECONNECT_MAX_MS = 15000;
@@ -360,11 +361,12 @@ export class Wire {
     this.log = log;
     this.version = version;
     this.reader = new FrameReader(recordLength);
-    this.waiters = []; // {kind: "line"|"frame", resolve, reject, timer}
+    this.waiters = []; // {kind: "line"|"frame", resolve, reject, timer, arm}
     this.onFrame = null; // set by stream()
     this.onclose = null;
     this.closed = false;
     ws.onmessage = (ev) => {
+      for (const w of this.waiters) w.arm(); // a reply still coming is not late
       this.reader.push(ev.data);
       this.drain();
     };
@@ -426,18 +428,23 @@ export class Wire {
   }
 
   /// The next frame (or {line} where the server answered in text)
-  frame() {
-    return this.wait("frame");
+  frame(timeoutMs) {
+    return this.wait("frame", timeoutMs);
   }
 
-  wait(kind) {
+  /// Wait for an item, giving up when nothing arrives for timeoutMs
+  wait(kind, timeoutMs = REPLY_TIMEOUT_MS) {
     if (this.closed) return Promise.reject(new Error("Connection closed"));
     return new Promise((resolve, reject) => {
       const w = { kind, resolve, reject };
-      w.timer = setTimeout(() => {
-        this.waiters.splice(this.waiters.indexOf(w), 1);
-        reject(new Error("No reply from server"));
-      }, REPLY_TIMEOUT_MS);
+      w.arm = () => {
+        clearTimeout(w.timer);
+        w.timer = setTimeout(() => {
+          this.waiters.splice(this.waiters.indexOf(w), 1);
+          reject(new Error("No reply from server"));
+        }, timeoutMs);
+      };
+      w.arm();
       this.waiters.push(w);
       this.drain();
     });
@@ -553,7 +560,7 @@ export async function discover(url, { forceV3 = false, auth = null, log: logTo =
       // an error reply: keep the HELLO line
     }
     wire.send("INFO STREAMS");
-    const doc = infoDocument(await wire.frame());
+    const doc = infoDocument(await wire.frame(LIST_TIMEOUT_MS));
     wire.close();
     const streams = [];
     for (const sta of doc.station || []) {
