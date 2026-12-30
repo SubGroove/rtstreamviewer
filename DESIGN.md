@@ -325,7 +325,8 @@ samples received are the trace; the others are drawn over it, and never change i
   (`holdsSame`), is skipped, so reconnects do not pile up copies; a different one goes to
   that layer's own overlap, up to `MAX_OVERLAPS` (3) deep, and beyond that is dropped.
   Layers are trimmed with the trace. Identical repeats are shown as well as differing
-  data: any overlap says something about the stream or the connection.
+  data: any overlap says something about the stream or the connection. Data read again
+  for a longer Time range says nothing, so identical samples are then skipped (below).
 - **Filtered from the trace's state.** A piece in a layer that follows no other there
   starts from the filter's state in the trace just before it (`stateBefore`), not in the
   steady state: the same samples then come out the same, and only real differences show.
@@ -356,9 +357,12 @@ and when the history is in for a longer one, the old ones drawn until then.
   worker is sent `start` again with the new window's start time: it closes
   its sessions and opens them anew, and a new history progress follows them.
   The records sent again go through `TraceData.append`, which places older
-  ones in time order and puts samples at times it holds in the overlap
-  layer, so the history fills in under the traces shown, the data held before
-  drawn as overlapped, and they keep scrolling. Spectrogram tapes are not
+  ones in time order and, told `again`, skips the very samples it holds, so the
+  history fills in under the traces shown and they keep scrolling. A different
+  sample is still an overlap. This lasts, for each stream, until a record
+  reaches the latest data held when the worker said `started`
+  (`Viewer.readingAgain`); the worker posts what its old connections read before that.
+  Spectrogram tapes are not
   fed meanwhile (history and live records together would break their runs)
   and are made again from the samples when the history is in. Helicorders
   skip records at or before their latest, so they are unchanged. Events are

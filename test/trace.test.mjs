@@ -305,6 +305,22 @@ test("overlaps are trimmed with the samples, and kept over a new Time range", ()
   assert.deepEqual(data.overlaps(), []);
 });
 
+test("data asked for again is an overlap only where it differs", () => {
+  const rate = 20;
+  const y = signal(600, 4);
+  const data = new TraceData(120000, 250);
+  data.append(T0 + 200 * 50, rate, y.slice(200, 310));
+  data.append(T0 + 310 * 50, rate, y.slice(310, 400));
+  const again = (s, a, b) => data.append(T0 + a * 50, rate, s.slice(a, b), true);
+  for (let i = 0; i < 600; i += 120) again(y, i, i + 120); // in other records, and more either side
+  assert.equal(count(data), 600);
+  assert.deepEqual(data.overlaps(), []);
+  again(y.map((v) => v + 1), 240, 360);
+  assert.deepEqual(data.overlaps().map(count), [120]);
+  data.append(T0 + 480 * 50, rate, y.slice(480, 600)); // sent twice by the server
+  assert.deepEqual(data.overlaps().map(count), [240]);
+});
+
 test("append says which samples are at times not held before", () => {
   const rate = 20;
   const y = signal(300, 4);

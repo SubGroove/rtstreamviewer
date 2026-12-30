@@ -315,9 +315,9 @@ magenta is later data that differs; where the two agree the colours blend. Hover
 gives both values. Causes include a datalogger's clock stepping back, two sources feeding
 one stream, and records sent twice.
 
-The viewer also reads some data again itself, after a lost connection or for a longer
-**Time range**, and that is coloured too: a longer Time range can colour all the data shown
-before. Spectrograms and helicorders show the first data only.
+After a lost connection a server can send some data again, and that is coloured too. A longer
+**Time range** also reads the data shown again, but there only data that differs is coloured.
+Spectrograms and helicorders show the first data only.
 
 ### Spectrograms
 

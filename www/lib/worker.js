@@ -25,6 +25,8 @@
 //     (sample buffers are transferred; a labeled copy's key ends ":LABEL")
 //   {type: "history", id, records}, then {type: "history-end", id}
 //   {type: "fill-end", id, ids} (no more is coming for these of its streams)
+//   {type: "started"} (a start's connections are being made: the data before
+//     this is from the ones before)
 //   {type: "status", label, connected, detail, failed}
 //     (failed: the credentials were refused, and it does not try again)
 //   {type: "error", text, label, refused}
@@ -262,6 +264,8 @@ self.onmessage = ({ data: m }) => {
   }
   if (m.type !== "start") return;
   stopLive();
+  flush();
+  postMessage({ type: "started" });
   for (const { label, ids } of m.links) startLive(m, label, ids);
 };
 

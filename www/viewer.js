@@ -1888,7 +1888,8 @@ class Feed {
       } else if (m.type === "data") {
         prefix(m.records);
         v.received(m);
-      } else if (m.type === "history") {
+      } else if (m.type === "started") v.readingAgain(this);
+      else if (m.type === "history") {
         prefix(m.records);
         if (m.id === v.zoom?.history?.id) v.receivedZoom(m);
         else v.receivedHistory(m);
@@ -1981,7 +1982,7 @@ class Viewer {
         if (this.traces.get(key)?.tape === tape) this.plot?.setSpectrogram(key, tape);
       },
     );
-    this.traces = new Map(); // stream key -> {button, tape}
+    this.traces = new Map(); // stream key -> {button, heliButton, tape, againTo}
     this.keys = []; // the streams asked for, every server's, sorted
     this.keySet = new Set(); // the same, to look up
     this.helis = new Map(); // stream key -> {data, gain, history, partial}, once opened
@@ -2254,7 +2255,7 @@ class Viewer {
   /// The Time range changed from oldMs: a shorter one keeps the data held
   /// that is still within it; a longer one shows the data held at once and
   /// asks for the streams again from the new start, the history filling in
-  /// under what is shown (TraceData puts samples it already holds in its overlap)
+  /// under what is shown (TraceData skips the samples it already holds: readingAgain)
   setWindow(oldMs) {
     if (!this.running || !this.plot) return;
     const windowMs = this.windowMs;
@@ -2370,6 +2371,15 @@ class Viewer {
     for (const feed of this.feeds.values()) feed.post({ type: "reconnect" });
   }
 
+  /// A feed's connections start again (a longer Time range): the data its
+  /// traces hold now comes once more, which says nothing about the streams
+  readingAgain(feed) {
+    for (const key of feed.keys) {
+      const t = this.traces.get(key);
+      if (t) t.againTo = this.plot.traces.get(key).data.latestMs;
+    }
+  }
+
   /// A batch from a feed's worker, its keys those of the page
   received(m) {
     this.packets += m.packets;
@@ -2389,7 +2399,9 @@ class Viewer {
       if (lead > AHEAD_MS) this.aheadOfClock(r.key, lead);
       if (lead > traceAhead) continue;
       const trace = this.traces.get(r.key) || this.addTrace(r.key);
-      const added = this.plot.append(r.key, r.startMs, r.rate, r.samples);
+      const again = trace.againTo !== null; // until a record reaches what was held
+      const added = this.plot.append(r.key, r.startMs, r.rate, r.samples, again);
+      if (again && now + lead >= trace.againTo) trace.againTo = null;
       const heli = lead <= AHEAD_MS && this.helis.get(r.key);
       if (heli) {
         heli.data.append(r.startMs, r.rate, r.samples);
@@ -2397,7 +2409,7 @@ class Viewer {
       }
       if (lead <= AHEAD_MS && this.zoom?.key === r.key) {
         const v = this.zoom.data.version;
-        this.zoom.data.append(r.startMs, r.rate, r.samples);
+        this.zoom.data.append(r.startMs, r.rate, r.samples, again);
         if (this.zoom.data.version !== v) this.renderZoom();
       }
       // re-sent history mixed with live records would break a tape's runs:
@@ -2514,7 +2526,7 @@ class Viewer {
     tools.className = "tools";
     tools.append(button, heli);
     row.append(tools);
-    const trace = { button, heliButton: heli, tape: null };
+    const trace = { button, heliButton: heli, tape: null, againTo: null }; // againTo: readingAgain
     this.traces.set(key, trace);
     this.setTitle(key);
     this.applySpectro(key, trace);

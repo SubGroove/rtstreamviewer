@@ -794,13 +794,14 @@ export class SnippetData {
   }
 
   /// Add a record's samples from splitMs on: those after the latest taken,
-  /// and of the others those that overlap samples held
-  append(startMs, rate, samples) {
+  /// and of the others those that overlap samples held (`again`: but for the
+  /// very samples held, as TraceData.append)
+  append(startMs, rate, samples, again = false) {
     if (!(rate > 0) || !samples.length) return;
     const dt = 1000 / rate;
     const own = startMs < this.splitMs ? Math.ceil((this.splitMs - startMs) / dt - 1e-9) : 0;
     const i = Math.max(own, firstAfter(this.latestMs, startMs, dt));
-    this.putOverlap(startMs, rate, samples, own, Math.min(i, samples.length));
+    this.putOverlap(startMs, rate, samples, own, Math.min(i, samples.length), again);
     if (i >= samples.length) return;
     this.latestMs = startMs + (samples.length - 1) * dt;
     this.put(startMs, rate, samples, i, samples.length);
@@ -874,7 +875,8 @@ export class SnippetData {
 
   /// Keep those of samples [from, to) of a record at times already held, in the
   /// first layer without other samples there; not when one has the same ones
-  putOverlap(startMs, rate, samples, from, to, chunks = this.chunks, depth = 0) {
+  /// (with `again`, nor when `chunks` has)
+  putOverlap(startMs, rate, samples, from, to, again = false, chunks = this.chunks, depth = 0) {
     if (from >= to || depth >= MAX_OVERLAPS) return;
     const dt = 1000 / rate;
     const layer = this.overlaps[depth] || [];
@@ -883,6 +885,7 @@ export class SnippetData {
       if (!p.covered) continue; // late samples filling a gap: skipped
       const y = samples.subarray(from + p.from, from + p.to);
       const ty = t + p.from * dt;
+      if (again && holdsSame(chunks, ty, rate, y)) continue;
       for (const q of coveredPieces(layer, ty, rate, y)) {
         const yq = y.subarray(q.from, q.to);
         const tq = ty + q.from * dt;
@@ -890,7 +893,7 @@ export class SnippetData {
           this.put(tq, rate, yq, 0, yq.length, layer);
           if (layer.length) this.overlaps[depth] = layer;
         } else if (!holdsSame(layer, tq, rate, yq)) {
-          this.putOverlap(tq, rate, yq, 0, yq.length, layer, depth + 1);
+          this.putOverlap(tq, rate, yq, 0, yq.length, false, layer, depth + 1);
         }
       }
     }

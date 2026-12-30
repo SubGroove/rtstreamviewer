@@ -303,17 +303,19 @@ export class TraceData {
   /// (history filling in before live data) changes their filtered values:
   /// they are filtered again and the whole envelope rebuilt, and append
   /// returns true.  `added` then has the samples at times not held before.
-  append(startMs, rate, samples) {
+  /// `again`: the viewer asked for data it holds once more, so the very samples
+  /// held are skipped, not kept as overlapping
+  append(startMs, rate, samples, again = false) {
     this.added = [];
     if (!(rate > 0) || !samples.length) return false;
-    const rebuilt = this.place(startMs, rate, samples);
+    const rebuilt = this.place(startMs, rate, samples, again);
     if (rebuilt) this.rebuild(this.colMs);
     if (!this.under) this.trim();
     return rebuilt;
   }
 
   /// append, without trimming or rebuilding: whether to rebuild
-  place(startMs, rate, samples) {
+  place(startMs, rate, samples, again = false) {
     const dt = 1000 / rate;
     const pieces = coveredPieces(this.chunks, startMs, rate, samples);
     let rebuilt = false;
@@ -327,7 +329,7 @@ export class TraceData {
       if (!p.covered || this.depth >= MAX_OVERLAPS) continue;
       const t = startMs + p.from * dt;
       const y = samples.subarray(p.from, p.to);
-      if (this.under && holdsSame(this.chunks, t, rate, y)) continue;
+      if ((this.under || again) && holdsSame(this.chunks, t, rate, y)) continue;
       this.overlap ||= new TraceData(this.keepMs, this.colMs, this.filter, this.under || this, this.depth + 1);
       if (this.overlap.place(t, rate, y)) rebuilt = true;
     }

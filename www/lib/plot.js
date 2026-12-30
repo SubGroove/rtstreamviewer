@@ -619,12 +619,12 @@ export class Plot {
   }
 
   /// Add samples to a trace.  Returns those at times it did not hold yet, in
-  /// pieces: [{startMs, rate, samples}]
-  append(key, startMs, rate, samples) {
+  /// pieces: [{startMs, rate, samples}].  `again` is as for TraceData.append
+  append(key, startMs, rate, samples, again = false) {
     const t = this.traces.get(key);
     if (!t || !(rate > 0) || !samples.length) return [];
     // true: samples held after these were filtered again
-    if (t.data.append(startMs, rate, samples)) t.full = true;
+    if (t.data.append(startMs, rate, samples, again)) t.full = true;
     this.markUnfiltered(t);
     const w = t.data.colMs;
     const endMs = startMs + ((samples.length - 1) * 1000) / rate;

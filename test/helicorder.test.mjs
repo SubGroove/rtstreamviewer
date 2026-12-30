@@ -240,6 +240,8 @@ test("a closer look keeps the samples that overlap those held apart", () => {
   assert.deepEqual(n(s), [50]);
   s.append(at(600), rate, y.slice(600, 650)); // another version
   assert.deepEqual(n(s), [50, 50]);
+  s.append(at(900), rate, y.slice(900, 1200), true); // asked for again: the same are skipped
+  assert.deepEqual(n(s), [50, 50]);
   // history
   s.beginHistory(at(0), at(600));
   s.appendHistory(at(0), rate, y.slice(0, 400));
