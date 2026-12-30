@@ -1395,7 +1395,7 @@ export class Snippet {
       const yy = Math.round(y(v)) + 0.5;
       ctx.moveTo(g.x, yy);
       ctx.lineTo(g.x + g.w, yy);
-      ctx.fillText(formatValue(v, step), g.x - 6, yy);
+      ctx.fillText(formatValue(v, step), g.x - 6, yy, g.x - 8); // a long one condensed to fit
     }
     // time grid, and the axis: local over UTC, a date at a new day
     const tStep = timeStep(t1 - t0, g.w);

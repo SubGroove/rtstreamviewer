@@ -20,4 +20,4 @@ jobs:
         with:
           node-version: 24
 
-      - run: node --test test/
+      - run: node --test

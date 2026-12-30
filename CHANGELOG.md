@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Over SeedLink v3, a miniSEED 2 record whose blockette 1000 is not its first no longer can break
   the connection when it arrives in parts.
 - miniSEED 2 streams with a sample rate multiplier of 0 are shown, at the rate libmseed gives them.
+- A Time range, helicorder Span or Lines set by a link or `defaults.toml` that is not in its list
+  shows there as "2 hours" rather than "PT2H".
 
 ## [0.5.0] - 2026-12-25
 

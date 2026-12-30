@@ -513,7 +513,7 @@ There is no build step: edit the files and reload the page.
 Run the tests with Node 24 or later:
 
 ```sh
-node --test test/
+node --test
 ```
 
 `test/bench.html` benchmarks drawing (`www/lib/plot.js`) with synthetic traces. It sits

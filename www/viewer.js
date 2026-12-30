@@ -750,6 +750,14 @@ function durationMs(text) {
   return (((d * 24 + h) * 60 + mi) * 60 + s) * 1000;
 }
 
+/// An ISO 8601 duration as the lists show them, in the largest unit that
+/// divides it: "2 hours", "15 min", "90 s"
+function durationLabel(text) {
+  const s = durationMs(text) / 1000;
+  if (s % 3600 === 0) return s === 3600 ? "1 hour" : `${s / 3600} hours`;
+  return s % 60 === 0 ? `${s / 60} min` : `${s} s`;
+}
+
 /// An ISO 8601 duration parameter: `text` when it is one within
 /// [lo, hi] ms, otherwise `fallback`
 function durationParam(text, [lo, hi], fallback) {
@@ -2971,7 +2979,7 @@ class Viewer {
     const line = pane.querySelector(".line");
     const choose = (select, value) => {
       select.value = value;
-      if (select.value !== value) select.add(new Option(value, value, true, true)); // from the URL
+      if (select.value !== value) select.add(new Option(durationLabel(value), value, true, true)); // from the URL
     };
     choose(span, state.heliSpan);
     choose(line, state.heliLine);
@@ -3835,7 +3843,7 @@ function init() {
   $("depth").value = state.depth;
   if ($("depth").value !== state.depth) {
     // a depth from the URL that is not in the list
-    const opt = new Option(state.depth, state.depth, true, true);
+    const opt = new Option(durationLabel(state.depth), state.depth, true, true);
     $("depth").add(opt);
   }
   $("height").value = state.height;

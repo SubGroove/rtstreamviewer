@@ -21,7 +21,7 @@ user-facing documentation.
   chooses another station service, so it keeps working on networks without internet
   access.
 - It must stay usable on phones and touch screens as well as large displays.
-- Before finishing a change, run `node --test test/` (Node 24 or later). For drawing
+- Before finishing a change, run `node --test` (Node 24 or later). For drawing
   changes, also check `test/bench.html` and the page itself in a browser.
 
 ## Compatibility
@@ -33,8 +33,9 @@ user-facing documentation.
   in use actually do, and note it in DESIGN.md.
 - URL parameters and `defaults.toml` keys are user-facing: keep existing links and
   files working.
-- ringserver-nt embeds a copy of `www/`; a change to the set of files there needs a
-  matching change in ringserver-nt (`VIEWER_FILES` in its `src/http.rs`).
+- ringserver-nt embeds a copy of `www/`, every file of it, updated by its
+  `tools/update-streamviewer.sh`. A file with an extension new to `www/` may need a
+  content type in its `build.rs`.
 
 ## Documentation
 

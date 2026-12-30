@@ -70,13 +70,13 @@ when that server also serves the page, and without an allow-list it is an open p
   as ringserver-nt's `favicon_file` and `icon_file` do); an icon that does not
   load is left out. SVG rather than ringserver-nt's `favicon.ico`: ringserver-nt
   builds the viewer's files in as text.
-- `test/`: Node tests (`node --test test/`), outside `www/`, not served.
+- `test/`: Node tests (`node --test`), outside `www/`, not served.
   GitHub runs them on pushes to `main` and `develop`, on pull requests, and before
   publishing the page.
 
-ringserver-nt embeds a copy of `www/` (the page and the `lib/` modules)
-(`VIEWER_FILES` in its `src/http.rs`); a new module must be added there too
-when that copy is updated.
+ringserver-nt embeds a copy of `www/` (the page and the `lib/` modules), updated by its
+`tools/update-streamviewer.sh`. Its `build.rs` lists the files, so a new module needs
+nothing more there; a new kind of file may need a content type in `build.rs`.
 
 ## Data sources
 

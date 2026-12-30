@@ -1000,6 +1000,13 @@
           and Esc gives up a drag. The shading follows the time shown. The view can move over the data the
           trace holds, and while it is zoomed or panned <b>◀</b> and <b>▶</b> move it, too.
           Esc, <b>✕</b> or a press elsewhere closes it.</li>
+        <li><b>Overlapping data:</b> when a stream sends data for times it already sent, the
+          first data received is the trace, and the later data is drawn over it in magenta,
+          here and in a closer look. Bright magenta is data that differs; where the two
+          agree the colours blend. Hovering gives both values. Causes include a
+          datalogger's clock stepping back, two sources feeding one stream, and records
+          sent twice, as after a lost connection. Spectrograms and helicorders show the
+          first data only.</li>
       </ul>
       <p>Two buttons to the right of each trace toggle its own <b>spectrogram</b> (a
         small heat map) and open its <b>helicorder</b> (two lines of trace).</p>

@@ -190,7 +190,7 @@ export function formatValue(v, step) {
     // the exponent form's decimals down to the step's first digit
     const need = step > 0 ? Math.floor(Math.log10(size)) - Math.floor(Math.log10(step)) : 0;
     if (need <= 2) return v.toExponential(Math.abs(step / v) < 0.1 ? 2 : 1);
-    if (size < 1e5 || size >= 1e7) return v.toExponential(Math.min(need, 5));
+    if (size < 1e5 || size >= 1e10) return v.toExponential(Math.min(need, 15));
   }
   const decimals = Math.max(0, -Math.floor(Math.log10(step || 1)));
   return v.toFixed(Math.min(decimals, 6));
@@ -1245,7 +1245,7 @@ export class Plot {
     }
     ctx.beginPath();
     for (const [v, yy] of best.at) {
-      ctx.fillText(formatValue(v, best.step), W - 6, yy);
+      ctx.fillText(formatValue(v, best.step), W - 6, yy, W - 8); // a long one condensed to fit
       ctx.moveTo(W - 4, yy);
       ctx.lineTo(W, yy);
     }
