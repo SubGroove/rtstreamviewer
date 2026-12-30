@@ -186,10 +186,10 @@ test("snippet: a view filters each stretch, the samples kept as recorded", () =>
   const s = new SnippetData(T0, T0 + 40e3, T0);
   s.append(T0, rate, y.slice(0, 400));
   s.append(T0 + 30e3, rate, y.slice(600)); // after a gap
-  const v = s.view(spec);
+  const v = s.view(spec).chunks;
   assert.deepEqual(v[0].samples, new FilterRun(spec).run(T0, rate, y.slice(0, 400)));
   assert.deepEqual(v[1].samples, new FilterRun(spec).run(T0 + 30e3, rate, y.slice(600)));
-  assert.equal(s.view(spec), v); // cached
+  assert.equal(s.view(spec).chunks, v); // cached
   assert.equal(s.chunks[0].samples[0], y[0]);
   assert.equal(s.valueAt(T0).value, y[0]);
   assert.equal(s.valueAt(T0, spec).value, v[0].samples[0]);
@@ -316,4 +316,49 @@ test("a rate that varies a little from record to record does not start the filte
   trace.chunks.forEach((c, i) => assert.deepEqual(c.out, whole.slice(i * 400, (i + 1) * 400)));
   trace.append(t, 50, y.subarray(0, 400));
   assert.equal(trace.chunks.at(-1).fresh, true, "another rate");
+});
+
+test("overlapping samples the same as those under them are filtered the same", () => {
+  const spec = parseFilter("hp1");
+  const rate = 50;
+  const dt = 1000 / rate;
+  const y = signal(4000);
+  const d = new TraceData(600e3, 125, spec);
+  for (let i = 0; i < 4000; i += 400) d.append(T0 + i * dt, rate, y.slice(i, i + 400));
+  // from the first sample, mid-chunk, at a chunk's start, and after the last one's end
+  for (const [a, b] of [[0, 90], [530, 700], [1600, 2000], [3900, 4000]]) d.append(T0 + a * dt, rate, y.slice(a, b));
+  const same = () => {
+    const [o] = d.overlaps();
+    assert.equal(o.chunks.length, 4);
+    for (const c of o.chunks) {
+      for (let i = 0; i < c.samples.length; i++) assert.equal(c.out[i], d.valueAt(c.startMs + i * dt).value);
+    }
+    assert.ok(o.transients().length <= 1);
+  };
+  same();
+  d.setFilter(parseFilter("lp2"));
+  same();
+  d.setFilter(spec);
+  // the same in a closer look
+  const s = new SnippetData(T0, T0 + 80e3, T0);
+  for (const c of d.segments()) s.append(c.startMs, c.rate, c.samples);
+  for (const c of d.overlaps()[0].segments()) s.appendOverlap(c.startMs, c.rate, c.samples);
+  const v = s.view(spec);
+  assert.equal(v.overlaps[0].length, 4);
+  for (const c of v.overlaps[0]) {
+    for (let i = 0; i < c.samples.length; i++) assert.equal(c.samples[i], s.valueAt(c.startMs + i * dt, spec).value);
+  }
+});
+
+test("overlaps are filtered again when history joins the samples under them", () => {
+  const spec = parseFilter("hp1");
+  const rate = 50;
+  const dt = 1000 / rate;
+  const y = signal(2000);
+  const d = new TraceData(600e3, 125, spec);
+  d.append(T0 + 1000 * dt, rate, y.slice(1000));
+  d.append(T0 + 1010 * dt, rate, y.slice(1010, 1100));
+  assert.equal(d.append(T0, rate, y.slice(0, 1000)), true);
+  const c = d.overlaps()[0].chunks[0];
+  for (let i = 0; i < 90; i++) assert.equal(c.out[i], d.valueAt(c.startMs + i * dt).value);
 });

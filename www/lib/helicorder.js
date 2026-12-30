@@ -28,13 +28,15 @@
 //
 // Copyright 2026 Chad Trabant
 
-import { Level, columnMs } from "./trace.js";
+import { Level, MAX_OVERLAPS, columnMs, coveredPieces, holdsSame, stateBefore } from "./trace.js";
 import { FilterRun, sameRate, settleMs } from "./filter.js";
 import {
   DOUBLE_MS,
   DRAG_PX,
   MARKER_HIT,
   MIN_SPAN_MS,
+  OVERLAP_ALPHA,
+  OVERLAP_DOT,
   SELECT_COLOR,
   SELECT_MAX_MS,
   capturePointer,
@@ -79,6 +81,7 @@ const COLORS = {
   trace: "#1f4f8f",
   "phase-p": "#c62828",
   "phase-s": "#1a7f37",
+  overlap: "#d6119b",
 };
 
 // steps for the minute ticks along the top, ms
@@ -745,42 +748,68 @@ export class Helicorder {
 /// (live records and the traces' samples) takes samples from it on, and
 /// appendHistory (asked of the server) samples before it, so the two never
 /// hold a sample twice.  Samples are kept from a sample before t0 to one
-/// after t1, so lines reach the edges.
+/// after t1, so lines reach the edges.  Samples skipped as covering times
+/// already held are kept apart, in `overlaps`, as TraceData's layers are.
 export class SnippetData {
   constructor(t0, t1, splitMs) {
     this.t0 = t0;
     this.t1 = t1;
     this.splitMs = splitMs;
     this.chunks = []; // {startMs, rate, samples}, in time order
+    this.overlaps = []; // layers of overlapping samples, each a list as chunks
     this.latestMs = -Infinity; // the latest sample appended
     this.historyFrom = -Infinity; // history is taken within these times
     this.historyTo = splitMs;
     this.historyMs = -Infinity; // the latest history sample taken
     this.version = 0; // bumped with every change, for redrawing
-    this.cache = null; // {version, id, chunks}: the latest view
+    this.cache = null; // {version, id, chunks, overlaps}: the latest view
   }
 
-  /// The chunks filtered (null: as recorded): each stretch without a gap
-  /// by one run, started in the steady state for its first sample
+  /// {chunks, overlaps} filtered (null: as recorded): each stretch without a
+  /// gap by one run, started in the steady state for its first sample, or for
+  /// overlapping samples going on from those underneath
   view(filter) {
-    if (!filter) return this.chunks;
+    if (!filter) return this;
     const c = this.cache;
-    if (c && c.version === this.version && c.id === filter.id) return c.chunks;
+    if (c && c.version === this.version && c.id === filter.id) return c;
     const run = new FilterRun(filter);
-    const chunks = this.chunks.map((ch) => ({ startMs: ch.startMs, rate: ch.rate, samples: run.run(ch.startMs, ch.rate, ch.samples) }));
-    this.cache = { version: this.version, id: filter.id, chunks };
-    return chunks;
+    const held = []; // the samples as recorded, with the filter's states
+    const chunks = this.chunks.map((ch) => {
+      const from = run.state();
+      const samples = run.run(ch.startMs, ch.rate, ch.samples);
+      held.push({ ...ch, from, z: run.state() });
+      return { startMs: ch.startMs, rate: ch.rate, samples };
+    });
+    const overlaps = this.overlaps.map((layer) => {
+      const over = new FilterRun(filter);
+      return layer.map((ch) => {
+        const joins = sameRate(ch.rate, over.rate) && Math.abs(ch.startMs - over.nextMs) <= 500 / ch.rate;
+        const st = joins ? null : stateBefore(held, filter, ch.startMs, ch.rate);
+        if (st) over.setState(st);
+        return { startMs: ch.startMs, rate: ch.rate, samples: over.run(ch.startMs, ch.rate, ch.samples) };
+      });
+    });
+    this.cache = { version: this.version, id: filter.id, chunks, overlaps };
+    return this.cache;
   }
 
-  /// Add a record's samples from splitMs on, after the latest taken
+  /// Add a record's samples from splitMs on: those after the latest taken,
+  /// and of the others those that overlap samples held
   append(startMs, rate, samples) {
     if (!(rate > 0) || !samples.length) return;
     const dt = 1000 / rate;
-    let i = firstAfter(this.latestMs, startMs, dt);
-    if (startMs < this.splitMs) i = Math.max(i, Math.ceil((this.splitMs - startMs) / dt - 1e-9));
+    const own = startMs < this.splitMs ? Math.ceil((this.splitMs - startMs) / dt - 1e-9) : 0;
+    const i = Math.max(own, firstAfter(this.latestMs, startMs, dt));
+    this.putOverlap(startMs, rate, samples, own, Math.min(i, samples.length));
     if (i >= samples.length) return;
     this.latestMs = startMs + (samples.length - 1) * dt;
     this.put(startMs, rate, samples, i, samples.length);
+  }
+
+  /// Add samples from splitMs on that overlap those held, from the traces' layers
+  appendOverlap(startMs, rate, samples) {
+    const own = startMs < this.splitMs ? Math.ceil(((this.splitMs - startMs) * rate) / 1000 - 1e-9) : 0;
+    this.putOverlap(startMs, rate, samples, own, samples.length);
   }
 
   /// Take over the samples of `old`, all of whose range is loaded, from
@@ -797,6 +826,11 @@ export class SnippetData {
       const b = Math.min(c.samples.length, Math.ceil((to - c.startMs) / dt - 1e-9));
       if (a < b) this.put(c.startMs, c.rate, c.samples, a, b);
     }
+    for (const c of old.overlaps.flat()) {
+      const dt = 1000 / c.rate;
+      const a = this.t0 < from ? Math.max(0, Math.ceil((from - c.startMs) / dt - 1e-9)) : 0;
+      this.putOverlap(c.startMs, c.rate, c.samples, a, Math.min(c.samples.length, Math.ceil((to - c.startMs) / dt - 1e-9)));
+    }
     const missing = [];
     if (this.t0 < from) missing.push([this.t0, from]);
     if (to < this.splitMs) missing.push([to, this.splitMs]);
@@ -810,30 +844,56 @@ export class SnippetData {
     this.historyMs = -Infinity;
   }
 
-  /// Add a record of history: its samples within the times being taken, after
-  /// the latest history sample taken (records sent again on a reconnect)
+  /// Add a record of history: its samples within the times being taken, those
+  /// after the latest history sample taken and those that overlap samples held
   appendHistory(startMs, rate, samples) {
     if (!(rate > 0) || !samples.length) return;
     const dt = 1000 / rate;
-    let i = firstAfter(this.historyMs, startMs, dt);
-    if (startMs < this.historyFrom) i = Math.max(i, Math.ceil((this.historyFrom - startMs) / dt - 1e-9));
+    const own = startMs < this.historyFrom ? Math.ceil((this.historyFrom - startMs) / dt - 1e-9) : 0;
+    const i = Math.max(own, firstAfter(this.historyMs, startMs, dt));
     const end = Math.min(samples.length, Math.ceil((this.historyTo - startMs) / dt - 1e-9));
+    this.putOverlap(startMs, rate, samples, own, Math.min(i, end));
     if (i >= end) return;
     this.historyMs = startMs + (end - 1) * dt;
     this.put(startMs, rate, samples, i, end);
   }
 
-  /// Keep samples [from, to) of a record, those within a sample of the range
-  put(startMs, rate, samples, from, to) {
+  /// Keep samples [from, to) of a record, those within a sample of the range,
+  /// in `chunks`
+  put(startMs, rate, samples, from, to, chunks = this.chunks) {
     const dt = 1000 / rate;
     const a = Math.max(from, Math.ceil((this.t0 - dt - startMs) / dt - 1e-9));
     const b = Math.min(to, Math.floor((this.t1 + dt - startMs) / dt + 1e-9) + 1);
     if (a >= b) return;
     const chunk = { startMs: startMs + a * dt, rate, samples: samples.slice(a, b) };
-    let k = this.chunks.length;
-    while (k > 0 && this.chunks[k - 1].startMs > chunk.startMs) k--;
-    this.chunks.splice(k, 0, chunk);
+    let k = chunks.length;
+    while (k > 0 && chunks[k - 1].startMs > chunk.startMs) k--;
+    chunks.splice(k, 0, chunk);
     this.version += 1;
+  }
+
+  /// Keep those of samples [from, to) of a record at times already held, in the
+  /// first layer without other samples there; not when one has the same ones
+  putOverlap(startMs, rate, samples, from, to, chunks = this.chunks, depth = 0) {
+    if (from >= to || depth >= MAX_OVERLAPS) return;
+    const dt = 1000 / rate;
+    const layer = this.overlaps[depth] || [];
+    const t = startMs + from * dt;
+    for (const p of coveredPieces(chunks, t, rate, samples.subarray(from, to))) {
+      if (!p.covered) continue; // late samples filling a gap: skipped
+      const y = samples.subarray(from + p.from, from + p.to);
+      const ty = t + p.from * dt;
+      for (const q of coveredPieces(layer, ty, rate, y)) {
+        const yq = y.subarray(q.from, q.to);
+        const tq = ty + q.from * dt;
+        if (!q.covered) {
+          this.put(tq, rate, yq, 0, yq.length, layer);
+          if (layer.length) this.overlaps[depth] = layer;
+        } else if (!holdsSame(layer, tq, rate, yq)) {
+          this.putOverlap(tq, rate, yq, 0, yq.length, layer, depth + 1);
+        }
+      }
+    }
   }
 
   /// Whether any sample falls within [t0, t1]
@@ -849,8 +909,17 @@ export class SnippetData {
   /// The sample nearest t, or null when none is within a sample interval:
   /// {t, value}; filtered by `filter` (view)
   valueAt(t, filter = null) {
+    return this.nearest(this.view(filter).chunks, t);
+  }
+
+  /// As valueAt, of each layer of overlapping samples with one there
+  overlapsAt(t, filter = null) {
+    return this.view(filter).overlaps.map((layer) => this.nearest(layer, t)).filter(Boolean);
+  }
+
+  nearest(chunks, t) {
     let best = null;
-    for (const c of this.view(filter)) {
+    for (const c of chunks) {
       const dt = 1000 / c.rate;
       if (t < c.startMs - dt || t > c.startMs + c.samples.length * dt) continue;
       const m = Math.min(c.samples.length - 1, Math.max(0, Math.round((t - c.startMs) / dt)));
@@ -893,8 +962,9 @@ export function zoomRange(t0, t1, t, factor, lo, hi, minSpan = MIN_SPAN_MS) {
 /// covers, the wheel or a pinch zooms about the pointer, the middle button,
 /// Shift or two fingers pan, and a double-click goes back to the time selected.
 ///
-/// options: {onHover({t, value, marks, x, y, range}|null)}: the time and sample
-/// under the pointer, the phase marks near it, its place on the canvas, CSS px,
+/// options: {onHover({t, value, overlaps, marks, x, y, range}|null)}: the time and sample
+/// under the pointer, the values of any overlapping samples there, the phase
+/// marks near it, its place on the canvas, CSS px,
 /// and the range being dragged or null; onView(t0, t1): the user zoomed or
 /// panned; limits(): the times [lo, hi] the view is kept within
 export class Snippet {
@@ -1255,9 +1325,10 @@ export class Snippet {
     const s = this.data.valueAt(t, this.filter);
     const near = MARKER_HIT * this.msPerPx();
     const value = s && Math.abs(s.t - t) <= near ? s.value : null;
+    const overlaps = this.data.overlapsAt(t, this.filter).filter((o) => Math.abs(o.t - t) <= near).map((o) => o.value);
     const d = this.drag;
     const range = d?.moved ? [Math.min(d.t, d.to), Math.max(d.t, d.to)] : null;
-    this.onHover({ t, value, marks: marksNear(this.marks, t, near), x, y, range });
+    this.onHover({ t, value, overlaps, marks: marksNear(this.marks, t, near), x, y, range });
   }
 
   draw() {
@@ -1283,11 +1354,11 @@ export class Snippet {
     ctx.font = FONT;
     ctx.lineWidth = 1;
     const { t0, t1 } = this;
-    const chunks = d.view(this.filter);
+    const { chunks, overlaps } = d.view(this.filter);
     // the range of the samples shown
     let lo = Infinity;
     let hi = -Infinity;
-    for (const ch of chunks) {
+    for (const ch of [chunks, ...overlaps].flat()) {
       const dt = 1000 / ch.rate;
       const a = Math.max(0, Math.ceil((t0 - ch.startMs) / dt));
       const b = Math.min(ch.samples.length - 1, Math.floor((t1 - ch.startMs) / dt));
@@ -1361,14 +1432,48 @@ export class Snippet {
       ctx.fillRect(xx, g.y, 1, g.foot - g.y);
       ctx.fillText(m.phase, xx + 3, g.y + g.h - 2);
     }
-    // the samples: one vertical min-max stroke per device pixel, joined,
-    // or each sample where there are fewer than pixels; gaps break the line
+    // the samples, then those overlapping them
     ctx.save();
     ctx.beginPath();
     ctx.rect(g.x, g.y, g.w, g.h);
     ctx.clip();
-    ctx.strokeStyle = this.colors.trace;
     ctx.lineJoin = "bevel";
+    ctx.strokeStyle = this.colors.trace;
+    this.strokeSamples(ctx, chunks, g, x, y, dpr);
+    ctx.strokeStyle = this.colors.overlap;
+    ctx.globalAlpha = OVERLAP_ALPHA;
+    for (const layer of overlaps) this.strokeSamples(ctx, layer, g, x, y, dpr, true);
+    ctx.restore();
+    // the stretch being dragged, to zoom to
+    if (this.drag?.moved) {
+      const a = x(Math.min(this.drag.t, this.drag.to));
+      ctx.fillStyle = SELECT_COLOR;
+      ctx.fillRect(a, g.y, x(Math.max(this.drag.t, this.drag.to)) - a, g.foot - g.y);
+    }
+    // the crosshair, and the sample under it
+    if (this.hoverT !== null) {
+      const xx = Math.round(x(this.hoverT)) + 0.5;
+      ctx.strokeStyle = "rgba(207, 34, 46, .55)";
+      ctx.beginPath();
+      ctx.moveTo(xx, g.y);
+      ctx.lineTo(xx, g.foot);
+      ctx.stroke();
+      const s = d.valueAt(this.hoverT, this.filter);
+      if (s && Math.abs(x(s.t) - x(this.hoverT)) <= 4) {
+        ctx.fillStyle = this.colors.text;
+        ctx.beginPath();
+        ctx.arc(x(s.t), y(s.value), 2.5, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+  }
+
+  /// Stroke the samples of `chunks` in the plot g, x and y placing a time and
+  /// a value in it: one vertical min-max stroke per device pixel, joined, or
+  /// each sample where there are fewer than pixels; gaps break the line.  With
+  /// `dots`, a sample alone between gaps is marked by a short stroke.
+  strokeSamples(ctx, chunks, g, x, y, dpr, dots = false) {
+    const { t0, t1 } = this;
     ctx.beginPath();
     const pxPerMs = (g.w * dpr) / (t1 - t0); // device px
     let px = NaN;
@@ -1379,6 +1484,12 @@ export class Snippet {
     let open = false;
     let prevMid = NaN;
     let lastT = -Infinity; // the previous chunk's last sample drawn
+    let alone = null; // a sample begun after a gap, while nothing joins it: [x, y]
+    const dot = () => {
+      if (!dots || !alone) return;
+      ctx.moveTo(alone[0], alone[1] - OVERLAP_DOT);
+      ctx.lineTo(alone[0], alone[1] + OVERLAP_DOT);
+    };
     const emit = () => {
       const xx = n === 1 ? x(tFirst) : g.x + (px + 0.5) / dpr;
       const mid = (lo2 + hi2) / 2;
@@ -1386,6 +1497,7 @@ export class Snippet {
       if (open) ctx.lineTo(xx, y(down ? hi2 : lo2));
       else ctx.moveTo(xx, y(down ? hi2 : lo2));
       if (lo2 !== hi2) ctx.lineTo(xx, y(down ? lo2 : hi2));
+      alone = !open && lo2 === hi2 ? [xx, y(lo2)] : null;
       open = true;
       prevMid = mid;
     };
@@ -1396,6 +1508,8 @@ export class Snippet {
       if (a > b) continue;
       if (ch.startMs + a * dt - lastT > 1.5 * dt && !Number.isNaN(px)) {
         emit(); // a gap: the line breaks
+        dot();
+        alone = null;
         open = false;
         px = NaN;
         prevMid = NaN;
@@ -1420,30 +1534,8 @@ export class Snippet {
       }
     }
     if (!Number.isNaN(px)) emit();
+    dot();
     ctx.stroke();
-    ctx.restore();
-    // the stretch being dragged, to zoom to
-    if (this.drag?.moved) {
-      const a = x(Math.min(this.drag.t, this.drag.to));
-      ctx.fillStyle = SELECT_COLOR;
-      ctx.fillRect(a, g.y, x(Math.max(this.drag.t, this.drag.to)) - a, g.foot - g.y);
-    }
-    // the crosshair, and the sample under it
-    if (this.hoverT !== null) {
-      const xx = Math.round(x(this.hoverT)) + 0.5;
-      ctx.strokeStyle = "rgba(207, 34, 46, .55)";
-      ctx.beginPath();
-      ctx.moveTo(xx, g.y);
-      ctx.lineTo(xx, g.foot);
-      ctx.stroke();
-      const s = d.valueAt(this.hoverT, this.filter);
-      if (s && Math.abs(x(s.t) - x(this.hoverT)) <= 4) {
-        ctx.fillStyle = this.colors.text;
-        ctx.beginPath();
-        ctx.arc(x(s.t), y(s.value), 2.5, 0, 2 * Math.PI);
-        ctx.fill();
-      }
-    }
   }
 
   drawSpectrogram(ctx, g) {

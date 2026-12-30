@@ -168,7 +168,7 @@ function newSession(m, name, label, ids, more) {
 }
 
 /// The earlier data of streams added to the live ones: a time window, its
-/// records posted as live data (the page skips what it already holds)
+/// records posted as live data (the page draws what it already holds as overlapping)
 function startFill(m, label, ids, startMs, endMs) {
   const session = newSession(m, `fill ${nextFill++}`, label, ids, {
     endMs,

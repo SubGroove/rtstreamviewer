@@ -11,7 +11,8 @@
   Serve the rtstreamviewer directory (python3 -m http.server) and open
   /test/bench.html.  Parameters: n (traces, 30), rate (Hz, 40), window
   (seconds, 300), seconds (to measure, 20), height (s/m/l/xl), smooth (0
-  for whole-pixel steps), demean (1), detrend (1).  The result is also logged to the console
+  for whole-pixel steps), demean (1), detrend (1), overlap (1 to send the
+  last third of each second twice, with other values).  The result is also logged to the console
   as "BENCH {json}", for headless runs; hold=ms delays the page's load
   event by fetching /hold?ms=, for a server that offers it, so that
   Firefox's --screenshot mode waits for the result and then exits.
@@ -44,6 +45,8 @@
   const N = Number(q.get("n") || 30);
   const RATE = Number(q.get("rate") || 40);
   const WINDOW_MS = Number(q.get("window") || 300) * 1000;
+  const OVERLAP = q.get("overlap") === "1";
+  const n3 = Math.ceil(RATE / 3); // the samples sent twice
   const SECONDS = Number(q.get("seconds") || 20);
   if (q.get("hold")) {
     const img = new Image();
@@ -83,7 +86,10 @@
   let next = now - WINDOW_MS;
   const feed = (upTo) => {
     for (; next < upTo; next += 1000) {
-      keys.forEach((k, i) => plot.append(k, next, RATE, samples(i, next, RATE)));
+      keys.forEach((k, i) => {
+        plot.append(k, next, RATE, samples(i, next, RATE));
+        if (OVERLAP) plot.append(k, next + 1000 - (n3 * 1000) / RATE, RATE, samples(i + 1, next, n3));
+      });
     }
   };
   feed(now);
@@ -133,8 +139,12 @@
     let differ = 0;
     let most = 0;
     scrolled.forEach((p, i) => {
-      for (let j = 3; j < p.length; j += 4) {
-        const d = Math.abs(p[j] - drawn[i][j]);
+      for (let j = 0; j < p.length; j += 4) {
+        const a = p[j + 3];
+        const b = drawn[i][j + 3];
+        let d = Math.abs(a - b);
+        // and the colours, as seen: weighted by opacity
+        for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(p[j + c] * a - drawn[i][j + c] * b) / 255);
         if (d > 8) differ++;
         if (d > most) most = d;
       }

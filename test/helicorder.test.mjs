@@ -220,3 +220,35 @@ test("a zoomed view keeps its length and place within the limits", () => {
   assert.deepEqual(zoomRange(0, 100e3, 25e3, 0.5, 0, 100e3), [12.5e3, 62.5e3]);
   assert.deepEqual(zoomRange(12.5e3, 62.5e3, 25e3, 2, 0, 100e3), [0, 100e3]);
 });
+
+test("a closer look keeps the samples that overlap those held apart", () => {
+  const rate = 10;
+  const y = signal(1200); // 2 minutes
+  const other = y.map((v) => v + 1);
+  const at = (i) => T0 + i * 100;
+  const n = (s) => s.overlaps.map((l) => l.reduce((a, c) => a + c.samples.length, 0));
+  const s = new SnippetData(at(0), at(1199), at(600));
+  // live, from the split on: a record straddling it is the history's before it
+  s.append(at(500), rate, y.slice(500, 800));
+  s.append(at(900), rate, y.slice(900, 1200));
+  assert.deepEqual(n(s), []);
+  s.append(at(820), rate, y.slice(820, 880)); // late, filling a gap: not an overlap
+  assert.deepEqual(n(s), []);
+  s.append(at(550), rate, other.slice(550, 650));
+  assert.deepEqual(n(s), [50]);
+  s.append(at(600), rate, other.slice(600, 650)); // again
+  assert.deepEqual(n(s), [50]);
+  s.append(at(600), rate, y.slice(600, 650)); // another version
+  assert.deepEqual(n(s), [50, 50]);
+  // history
+  s.beginHistory(at(0), at(600));
+  s.appendHistory(at(0), rate, y.slice(0, 400));
+  s.appendHistory(at(300), rate, other.slice(300, 700));
+  assert.deepEqual(n(s), [150, 50]);
+  assert.deepEqual(s.overlapsAt(at(350)).map((o) => o.value), [other[350]]);
+  assert.equal(s.valueAt(at(350)).value, y[350]);
+  // taken over by a wider one, before its split
+  const w = new SnippetData(at(-100), at(1199), at(600));
+  w.absorb(s);
+  assert.deepEqual(n(w), [100]);
+});

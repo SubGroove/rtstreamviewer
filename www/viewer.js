@@ -679,6 +679,16 @@ function hostOf(url) {
   }
 }
 
+/// The scheme, host and port of a URL: the server that credentials are for
+function originOf(url) {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}`;
+  } catch (_) {
+    return url;
+  }
+}
+
 /// While debugging, log to the console what a connection to a SeedLink
 /// server, by its name, did, sent (>) or received (<)
 function debugLog(url, name, text, timeMs = Date.now()) {
@@ -1677,6 +1687,7 @@ function setAddress(src, url) {
     viewer.dropSource(src.id);
     forgetKeys(src.id);
     src.reset();
+    if (originOf(url) !== originOf(src.url)) src.user = src.pass = ""; // another server's: never sent to this one
     src.url = url;
     // a well-known server comes with its station service
     const known = knownServers().find((k) => k.url === url);
@@ -2243,7 +2254,7 @@ class Viewer {
   /// The Time range changed from oldMs: a shorter one keeps the data held
   /// that is still within it; a longer one shows the data held at once and
   /// asks for the streams again from the new start, the history filling in
-  /// under what is shown (TraceData skips the samples it already holds)
+  /// under what is shown (TraceData puts samples it already holds in its overlap)
   setWindow(oldMs) {
     if (!this.running || !this.plot) return;
     const windowMs = this.windowMs;
@@ -2378,7 +2389,7 @@ class Viewer {
       if (lead > AHEAD_MS) this.aheadOfClock(r.key, lead);
       if (lead > traceAhead) continue;
       const trace = this.traces.get(r.key) || this.addTrace(r.key);
-      this.plot.append(r.key, r.startMs, r.rate, r.samples);
+      const added = this.plot.append(r.key, r.startMs, r.rate, r.samples);
       const heli = lead <= AHEAD_MS && this.helis.get(r.key);
       if (heli) {
         heli.data.append(r.startMs, r.rate, r.samples);
@@ -2391,9 +2402,10 @@ class Viewer {
       }
       // re-sent history mixed with live records would break a tape's runs:
       // the tapes are made again from the samples once history is in;
-      // one still being filled takes this record from the samples
+      // one still being filled takes this record from the samples.  Only
+      // samples at times not held before: overlapping ones are not shown
       const fill = r.fill ?? null;
-      if (!this.refetching && fill === null && !this.filler.has(r.key)) trace.tape?.feed(r);
+      if (!this.refetching && fill === null && !this.filler.has(r.key)) for (const p of added) trace.tape?.feed(p);
       if (lead <= AHEAD_MS && this.backfill?.update(r.key, now + lead, fill)) progressed = true;
     }
     if (this.backfill?.complete) this.endBackfill();
@@ -2998,11 +3010,13 @@ class Viewer {
     const zoomTip = dialog.querySelector(".marktip");
     this.snippet = new Snippet(dialog.querySelector(".zoombox"), {
       onHover: (h) => {
+        const num = (v) => (Number.isInteger(v) ? v : v.toPrecision(6));
         const text = !h
           ? ""
           : h.range ? rangeLabel(...h.range)
           : timeText(h.t, 23) +
-            (h.value === null ? "" : ` · ${Number.isInteger(h.value) ? h.value : h.value.toPrecision(6)}`);
+            (h.value === null ? "" : ` · ${num(h.value)}`) +
+            (h.overlaps.length ? ` · overlapping ${h.overlaps.map(num).join(", ")}` : "");
         readout.textContent = readoutText(text);
         showMarkTip(zoomTip, h);
       },
@@ -3078,6 +3092,9 @@ class Viewer {
     z.error = "";
     z.missing = old ? z.data.absorb(old) : split > t0 ? [[t0, split]] : [];
     for (const c of segs) z.data.append(c.startMs, c.rate, c.samples);
+    for (const o of this.plot?.traces.get(z.key)?.data.overlaps() || []) {
+      for (const c of o.segments()) z.data.appendOverlap(c.startMs, c.rate, c.samples);
+    }
     this.snippet?.replaceData(z.data);
     this.fetchZoom();
     this.renderZoom();

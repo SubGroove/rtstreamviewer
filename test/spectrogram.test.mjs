@@ -214,3 +214,31 @@ test("a rate that varies a little goes on in the same tape, its columns at the r
   tape.feed({ startMs, rate: 50, samples: new Float64Array(400) });
   assert.equal(tape.sr, 50);
 });
+
+test("a tape fed what a trace newly holds is not changed by overlapping data", () => {
+  const rate = 100;
+  const y = (hz) => Float64Array.from({ length: rate * 120 }, (_, i) => 1000 * Math.sin((2 * Math.PI * hz * i) / rate));
+  const [first, other] = [y(5), y(30)];
+  const run = (records) => {
+    const data = new TraceData(450e3, 250);
+    const live = new SpectrogramTape(300e3);
+    for (const [s, a, b] of records) {
+      data.append(a * 10, rate, s.slice(a, b));
+      for (const p of data.added) live.feed(p);
+    }
+    const alone = new SpectrogramTape(300e3);
+    for (let i = 0; i < first.length; i += 100) alone.feed({ startMs: i * 10, rate, samples: first.slice(i, i + 100) });
+    assert.ok(columns(alone).length > 50);
+    assert.deepEqual(columns(live), columns(alone));
+    assert.deepEqual(live.db, alone.db);
+  };
+  const one = [];
+  const two = []; // two sources, record by record
+  for (let i = 0; i < first.length; i += 100) {
+    one.push([first, i, i + 100]);
+    two.push([first, i, i + 100], [other, i, i + 100]);
+  }
+  one.splice(80, 0, [other, 3000, 5050]); // a clock step back
+  run(one);
+  run(two);
+});

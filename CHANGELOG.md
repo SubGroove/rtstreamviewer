@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Data a stream sends for times it already sent (a clock step, two sources of one stream,
+  records sent again) is drawn over the trace in magenta, on the traces and in a closer
+  look, instead of being dropped; the readout gives its value too. The colour is
+  `--plot-overlap` in the CSS.
+
+### Fixed
+
+- A record reaching past data already held, such as one filling two gaps, no longer loses
+  its samples after that data.
+- Changing a server's address to another host no longer sends it the credentials entered for
+  the old one: they are cleared.
+- Spectrograms are no longer changed, or left blank, by data a stream sends for times it
+  already sent: they show the first data received.
+- Amplitude labels of data far from zero, such as raw counts with a large offset, no longer all
+  read the same.
+
 ## [0.5.0] - 2026-12-25
 
 ### Added

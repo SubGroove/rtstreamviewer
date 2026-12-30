@@ -1,7 +1,7 @@
 // The envelope against a brute-force min/max over the raw samples
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LEVELS, Points, TraceData, columnMs } from "../www/lib/trace.js";
+import { LEVELS, MAX_OVERLAPS, Points, TraceData, columnMs, coveredPieces } from "../www/lib/trace.js";
 
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0) + 0.123;
 
@@ -223,4 +223,104 @@ test("a record ending half a window ahead leaves the window shown in place; furt
     data.append(now + lead - (99 * 1000) / rate, rate, signal(100, 2)); // ending lead ahead
     assert.equal(shown(data) === before, kept, `lead ${lead} ms`);
   }
+});
+
+const count = (d) => d.segments().reduce((n, c) => n + c.samples.length, 0);
+
+test("a record is cut at the chunks held", () => {
+  const chunk = (a, b, rate = 10) => ({ startMs: a * 100, rate, samples: new Int32Array(b - a) });
+  const cut = (chunks, a, b, shift = 0) =>
+    coveredPieces(chunks, a * 100 + shift, 10, new Int32Array(b - a)).map((p) => [p.from, p.to, p.covered]);
+  const held = [chunk(10, 20), chunk(20, 30), chunk(40, 50)];
+  assert.deepEqual(cut([], 0, 5), [[0, 5, false]]);
+  assert.deepEqual(cut(held, 0, 10), [[0, 10, false]]);
+  assert.deepEqual(cut(held, 50, 60), [[0, 10, false]]);
+  assert.deepEqual(cut(held, 12, 28), [[0, 16, true]]); // over two that join
+  assert.deepEqual(cut(held, 12, 28, 40), [[0, 16, true]]); // between samples
+  assert.deepEqual(cut(held, 30, 40), [[0, 10, false]]); // fills the gap
+  assert.deepEqual(cut(held, 5, 55), [[0, 5, false], [5, 25, true], [25, 35, false], [35, 45, true], [45, 50, false]]);
+  // a faster record between a slow stream's chunks that join
+  const slow = [{ startMs: 0, rate: 1, samples: new Int32Array(5) }, { startMs: 5000, rate: 1, samples: new Int32Array(5) }];
+  assert.deepEqual(cut(slow, 0, 80), [[0, 80, true]]);
+});
+
+test("samples at times already held go to a layer, the first ones unchanged", () => {
+  const rate = 20;
+  const y = signal(20 * 60, 3);
+  const other = y.map((v) => v + 5000);
+  const data = new TraceData(120000, 250);
+  feed(data, y, rate, 100);
+  assert.deepEqual(data.overlaps(), []);
+  data.append(T0 + 150 * 50, rate, other.slice(150, 350));
+  check(data, y, rate, T0, T0 + 60000, 1000);
+  assert.equal(count(data), y.length);
+  const [o] = data.overlaps();
+  assert.equal(count(o), 200);
+  assert.equal(o.valueAt(T0 + 200 * 50).value, other[200]);
+  assert.equal(o.valueAt(T0 + 100 * 50), null);
+  const p = o.points(T0, T0 + 60000, 1000, new Points());
+  assert.equal(p.n.subarray(0, p.size).reduce((a, b) => a + b, 0), 200);
+});
+
+test("records sent again and again are kept once; different ones each in a layer", () => {
+  const rate = 20;
+  const y = signal(20 * 60, 3);
+  const data = new TraceData(120000, 250);
+  feed(data, y, rate, 100);
+  for (const per of [100, 100, 70, 333]) feed(data, y, rate, per);
+  assert.deepEqual(data.overlaps().map(count), [y.length]);
+  for (let n = 1; n < MAX_OVERLAPS + 2; n++) {
+    for (let again = 0; again < 2; again++) data.append(T0 + 200 * 50, rate, y.slice(200, 300).map((v) => v + n));
+  }
+  assert.deepEqual(data.overlaps().map(count), [y.length, ...Array(MAX_OVERLAPS - 1).fill(100)]);
+  // the same values a third of a sample later are not the same samples
+  const late = new TraceData(120000, 250);
+  for (const s of [0, 0, 16]) late.append(T0 + s, rate, y.slice(0, 100));
+  assert.equal(late.overlaps().length, 2);
+});
+
+test("a record reaching past the samples held keeps both ends", () => {
+  const rate = 20;
+  const y = signal(300, 4);
+  const data = new TraceData(120000, 250);
+  data.append(T0 + 100 * 50, rate, y.slice(100, 200));
+  data.append(T0, rate, y);
+  assert.equal(count(data), 300);
+  assert.equal(count(data.overlaps()[0]), 100);
+  check(data, y, rate, T0, T0 + 15000, 500);
+});
+
+test("overlaps are trimmed with the samples, and kept over a new Time range", () => {
+  const rate = 10;
+  const y = signal(10 * 600);
+  const data = new TraceData(300000, 125);
+  feed(data, y.slice(0, 3000), rate, 50);
+  data.append(T0 + 2000 * 100, rate, y.slice(2000, 2100));
+  data.setKeep(200000, 500);
+  const [o] = data.overlaps();
+  assert.equal(o.levels[0].colMs, 500);
+  assert.equal(o.keepMs, 200000);
+  assert.equal(count(o), 100);
+  for (let i = 3000; i < 6000; i += 50) data.append(T0 + i * 100, rate, y.slice(i, i + 50));
+  assert.deepEqual(data.overlaps(), []);
+});
+
+test("append says which samples are at times not held before", () => {
+  const rate = 20;
+  const y = signal(300, 4);
+  const data = new TraceData(120000, 250);
+  const added = (a, b) => {
+    data.append(T0 + a * 50, rate, y.slice(a, b));
+    return data.added.map((p) => {
+      const from = Math.round((p.startMs - T0) / 50);
+      assert.deepEqual(p.samples, y.slice(from, from + p.samples.length));
+      return [from, from + p.samples.length];
+    });
+  };
+  assert.deepEqual(added(100, 200), [[100, 200]]);
+  assert.deepEqual(added(100, 200), []);
+  assert.deepEqual(added(120, 160), []); // overlapping
+  assert.deepEqual(added(50, 250), [[50, 100], [200, 250]]);
+  data.append(T0, rate, y.slice(0, 0));
+  assert.deepEqual(data.added, []);
 });

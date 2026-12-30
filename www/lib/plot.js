@@ -79,12 +79,15 @@ const COLORS = {
   muted: "#5f6b7a",
   "phase-p": "#c62828",
   "phase-s": "#1a7f37",
+  overlap: "#d6119b",
 };
 
 /// The value subtracted from a trace at time t: off is {t0, a, b} or null
 const offAt = (off, t) => (off ? off.a + off.b * (t - off.t0) : 0);
 const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT = `11px ${FONT_FAMILY}`;
+export const OVERLAP_ALPHA = 0.7; // of overlapping samples, over the trace: where both are, the two blend
+export const OVERLAP_DOT = 4; // CSS px either side of an overlapping sample on its own, to be seen
 const DIM_ALPHA = 0.35; // of a trace where a filter's fresh start rings
 
 export const MARKER_HIT = 4; // CSS px either side of a phase mark for the hover text
@@ -178,9 +181,17 @@ export function niceTicks(lo, hi, count) {
   return { step, ticks };
 }
 
-/// An amplitude label for a tick `step` apart from its neighbours
+/// An amplitude label for a tick `step` apart from its neighbours: with an
+/// exponent when large or small, unless that would hide the step (ticks close
+/// together far from 0)
 export function formatValue(v, step) {
-  if (v !== 0 && (Math.abs(v) >= 1e5 || Math.abs(v) < 1e-3)) return v.toExponential(Math.abs(step / v) < 0.1 ? 2 : 1);
+  const size = Math.abs(v);
+  if (v !== 0 && (size >= 1e5 || size < 1e-3)) {
+    // the exponent form's decimals down to the step's first digit
+    const need = step > 0 ? Math.floor(Math.log10(size)) - Math.floor(Math.log10(step)) : 0;
+    if (need <= 2) return v.toExponential(Math.abs(step / v) < 0.1 ? 2 : 1);
+    if (size < 1e5 || size >= 1e7) return v.toExponential(Math.min(need, 5));
+  }
   const decimals = Math.max(0, -Math.floor(Math.log10(step || 1)));
   return v.toFixed(Math.min(decimals, 6));
 }
@@ -607,10 +618,11 @@ export class Plot {
     this.request();
   }
 
-  /// Add samples to a trace
+  /// Add samples to a trace.  Returns those at times it did not hold yet, in
+  /// pieces: [{startMs, rate, samples}]
   append(key, startMs, rate, samples) {
     const t = this.traces.get(key);
-    if (!t || !(rate > 0) || !samples.length) return;
+    if (!t || !(rate > 0) || !samples.length) return [];
     // true: samples held after these were filtered again
     if (t.data.append(startMs, rate, samples)) t.full = true;
     this.markUnfiltered(t);
@@ -623,6 +635,7 @@ export class Plot {
     const now = Date.now();
     if (now - endMs < FRESH_MS) this.lag = Math.max(this.lag, Math.min(now - startMs, this.lagCap()));
     this.request();
+    return t.data.added;
   }
 
   /// Mark times on a trace (predicted phase arrivals): each a line across
@@ -928,10 +941,18 @@ export class Plot {
     const off = t.off;
     let lo = Infinity;
     let hi = -Infinity;
-    for (let i = 0; i < p.size; i++) {
-      const o = offAt(off, p.t[i]);
-      if (p.lo[i] - o < lo) lo = p.lo[i] - o;
-      if (p.hi[i] - o > hi) hi = p.hi[i] - o;
+    const widen = () => {
+      for (let i = 0; i < p.size; i++) {
+        const o = offAt(off, p.t[i]);
+        if (p.lo[i] - o < lo) lo = p.lo[i] - o;
+        if (p.hi[i] - o > hi) hi = p.hi[i] - o;
+      }
+    };
+    widen();
+    // overlapping samples are in the scale, though not in the mean or trend
+    for (const o of t.data.overlaps()) {
+      o.points(t0, t1, step * 8, p);
+      widen();
     }
     if (lo > hi) return;
     // keep the scale while the data stays inside it and fills most of it
@@ -1049,12 +1070,40 @@ export class Plot {
       ctx.fillRect(m.x, 0, lw, H);
     }
 
-    // the trace: a device column holding a single value is drawn at that
-    // value's own time; otherwise, as a vertical stroke between the
-    // lowest and highest values in it, drawn in the direction the trace
-    // moves from the previous column (so a rising trace enters at the
-    // bottom and leaves at the top), joined to the next column's
-    const p = t.data.points(ta - 3 * step - (t.data.rate ? 1500 / t.data.rate : 0), tb + 3 * step, step, this.strip);
+    // the trace, then the samples overlapping it
+    ctx.lineWidth = lw;
+    ctx.lineJoin = "bevel";
+    ctx.strokeStyle = t.color;
+    const view = { ta, tb, origin, step, lw, H, half };
+    const zones = t.data.transients();
+    this.strokeDimmed(zones, ctx, this.tracePath(t, t.data, view), xa, xb, origin, step, H);
+    for (const o of t.data.overlaps()) {
+      ctx.strokeStyle = this.colors.overlap;
+      const both = [...zones, ...o.transients()].sort((p, q) => p[0] - q[0]);
+      this.strokeDimmed(both, ctx, this.tracePath(t, o, view, true), xa, xb, origin, step, H, OVERLAP_ALPHA);
+    }
+    if (marks.length) {
+      // at the bottom: the stream's name covers the top left
+      ctx.textBaseline = "bottom";
+      ctx.textAlign = "left";
+      for (const m of marks) {
+        ctx.fillStyle = markColor(this.colors, m);
+        ctx.fillText(m.phase, m.x + 2 * lw, H - Math.round(2 * this.dpr));
+      }
+    }
+    ctx.restore();
+  }
+
+  /// The line through a trace's samples, or those of one of its layers of
+  /// overlapping samples (`data`), over the times [ta, tb) and a little either
+  /// side: a device column holding a single value is drawn at that value's own
+  /// time; otherwise, as a vertical stroke between the lowest and highest
+  /// values in it, drawn in the direction the trace moves from the previous
+  /// column (so a rising trace enters at the bottom and leaves at the top),
+  /// joined to the next column's.  With `dots`, a value alone between gaps,
+  /// which a line can't show, is marked by a short stroke.
+  tracePath(t, data, { ta, tb, origin, step, lw, H, half }, dots = false) {
+    const p = data.points(ta - 3 * step - (data.rate ? 1500 / data.rate : 0), tb + 3 * step, step, this.strip);
     const off = t.off;
     const lo = t.mid - half;
     const ys = H / (2 * half);
@@ -1068,8 +1117,15 @@ export class Plot {
     let last = -Infinity;
     let prev = -Infinity; // time of the previous column's last point
     let prevMid = NaN; // the previous column's middle value, NaN after a gap
+    let alone = null; // the value begun after a gap, while nothing joins it: [x, y]
+    const dot = () => {
+      if (!dots || !alone) return;
+      path.moveTo(alone[0], alone[1] - OVERLAP_DOT * lw);
+      path.lineTo(alone[0], alone[1] + OVERLAP_DOT * lw);
+    };
     const emit = () => {
       const gap = first - prev > p.gapMs;
+      if (gap) dot();
       if (gap) prevMid = NaN;
       const mid = (mn + mx) / 2;
       // a single value at its own time; a stroke on the pixel grid, crisp
@@ -1079,6 +1135,7 @@ export class Plot {
       if (gap) path.moveTo(x, ya);
       else path.lineTo(x, ya);
       if (mx !== mn) path.lineTo(x, H - ((down ? mn : mx) - lo) * ys);
+      alone = gap && mx === mn ? [x, ya] : null;
       prev = last;
       prevMid = mid;
     };
@@ -1101,33 +1158,24 @@ export class Plot {
       last = tt;
     }
     if (!Number.isNaN(col)) emit();
-    ctx.strokeStyle = t.color;
-    ctx.lineWidth = lw;
-    ctx.lineJoin = "bevel";
-    this.strokeDimmed(t, ctx, path, xa, xb, origin, step, H);
-    if (marks.length) {
-      // at the bottom: the stream's name covers the top left
-      ctx.textBaseline = "bottom";
-      ctx.textAlign = "left";
-      for (const m of marks) {
-        ctx.fillStyle = markColor(this.colors, m);
-        ctx.fillText(m.phase, m.x + 2 * lw, H - Math.round(2 * this.dpr));
-      }
-    }
-    ctx.restore();
+    dot();
+    return path;
   }
 
-  /// Stroke a trace's path over device columns [xa, xb), dimmed where its
-  /// filter rings after starting again (TraceData.transients)
-  strokeDimmed(t, ctx, path, xa, xb, origin, step, H) {
+  /// Stroke a trace's path over device columns [xa, xb) at opacity `alpha`,
+  /// dimmed in `zones`, where its filter rings after starting again
+  /// (TraceData.transients), by start time
+  strokeDimmed(zones, ctx, path, xa, xb, origin, step, H, alpha = 1) {
     const dim = [];
-    for (const [z0, z1] of t.data.transients()) {
+    for (const [z0, z1] of zones) {
       const a = Math.max(xa, Math.floor(z0 / step - origin));
       const b = Math.min(xb, Math.ceil(z1 / step - origin));
       if (a < b) dim.push([a, b]);
     }
     if (!dim.length) {
+      ctx.globalAlpha = alpha;
       ctx.stroke(path);
+      ctx.globalAlpha = 1;
       return;
     }
     const clear = new Path2D();
@@ -1141,11 +1189,12 @@ export class Plot {
     if (x < xb) clear.rect(x, 0, xb - x, H);
     ctx.save();
     ctx.clip(clear);
+    ctx.globalAlpha = alpha;
     ctx.stroke(path);
     ctx.restore();
     ctx.save();
     ctx.clip(dimmed);
-    ctx.globalAlpha = DIM_ALPHA;
+    ctx.globalAlpha = alpha * DIM_ALPHA;
     ctx.stroke(path);
     ctx.restore();
   }
@@ -1341,9 +1390,12 @@ export class Plot {
     const tr = !dragged && h.key && this.traces.get(h.key);
     if (tr && this.readoutOn) {
       const s = tr.data.valueAt(t);
+      const shown = (at) => {
+        const v = at.value - offAt(tr.off, at.t);
+        return Number.isInteger(v) ? String(v) : v.toPrecision(6);
+      };
       if (s) {
-        const v = s.value - offAt(tr.off, s.t);
-        const text = Number.isInteger(v) ? String(v) : v.toPrecision(6);
+        const text = shown(s);
         const notes = [];
         if (this.filter && !tr.unfiltered) {
           const settling = tr.data.transients().some(([z0, z1]) => s.t >= z0 && s.t < z1);
@@ -1354,6 +1406,10 @@ export class Plot {
         lines.push(`${tr.title}  ${text}${note}`);
       } else {
         lines.push(`${tr.title}  no data`);
+      }
+      for (const o of tr.data.overlaps()) {
+        const at = o.valueAt(t);
+        if (at) lines.push(`overlapping data  ${shown(at)}`);
       }
     }
     if (tr) {

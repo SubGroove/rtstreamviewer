@@ -227,7 +227,7 @@ WebSocket --> worker.js: SeedLinkSession (seedlink.js) --> decodeRecord (mseed.j
   each station after its last packet: v4 by sequence (`DATA seq+1`), v3 by
   time (`TIME`), at the end of the station's stream read least far, so a
   stream lagging the others is not skipped past, and never after now.
-  Records sent again are dropped by TraceData. A live session reaches back
+  Records sent again are kept by TraceData as overlaps (see "Overlapping data"). A live session reaches back
   no further than its look-back, the window when it started (`resumePoints`;
   given apart to `start` for a label new to a view, whose session starts from
   now): a station whose
@@ -307,6 +307,35 @@ page's own is `stream list`. Stopping a feed terminates its worker before it can
 closing, so the page logs that. The console is written with `console.info`, as Chrome
 hides `console.debug` by default.
 
+## Overlapping data
+
+A stream can send samples for times it already sent: a datalogger's clock steps back, two
+sources feed one stream, data is corrected, or a reconnect reads records again. The first
+samples received are the trace; the others are drawn over it, and never change it.
+
+- **Kept in layers.** `TraceData.append` cuts a record at the chunks held
+  (`coveredPieces`; within half a sample interval counts as held). New pieces join the
+  trace. Pieces at times held go to `overlap`, a `TraceData` with its own envelope, made
+  when first needed. A piece the layer already holds, the same values at the same times
+  (`holdsSame`), is skipped, so reconnects do not pile up copies; a different one goes to
+  that layer's own overlap, up to `MAX_OVERLAPS` (3) deep, and beyond that is dropped.
+  Layers are trimmed with the trace. Identical repeats are shown as well as differing
+  data: any overlap says something about the stream or the connection.
+- **Filtered from the trace's state.** A piece in a layer that follows no other there
+  starts from the filter's state in the trace just before it (`stateBefore`), not in the
+  steady state: the same samples then come out the same, and only real differences show.
+  Layers are filtered again when the samples under them are.
+- **Drawn over the trace** in `--plot-overlap` at `OVERLAP_ALPHA`, so three cases look
+  different: the trace alone, the overlap alone, and the two blended where they agree. A
+  sample on its own, which a line can't show, is a short vertical stroke. The amplitude
+  scale includes the overlaps; the mean and trend are of the trace alone.
+- **The popup** keeps its own layers (`SnippetData.overlaps`), from the traces' layers,
+  live records and history, by the same rules. Late samples that only fill a gap
+  are not overlaps.
+- **Spectrograms and helicorders** show the first samples only; a helicorder keeps no
+  samples to compare. A tape is fed only what `TraceData.append` newly held (`added`), not the
+  record: overlapping samples would replace its columns and break its run.
+
 ## Changing the Time range
 
 The Time range changes without starting over (`Viewer.setWindow`,
@@ -322,8 +351,9 @@ and when the history is in for a longer one, the old ones drawn until then.
   worker is sent `start` again with the new window's start time: it closes
   its sessions and opens them anew, and a new history progress follows them.
   The records sent again go through `TraceData.append`, which places older
-  ones in time order and skips samples it holds, so the history fills in
-  under the traces shown and they keep scrolling. Spectrogram tapes are not
+  ones in time order and puts samples at times it holds in the overlap
+  layer, so the history fills in under the traces shown, the data held before
+  drawn as overlapped, and they keep scrolling. Spectrogram tapes are not
   fed meanwhile (history and live records together would break their runs)
   and are made again from the samples when the history is in. Helicorders
   skip records at or before their latest, so they are unchanged. Events are
@@ -472,8 +502,8 @@ dark set under `:root[data-theme=dark]`. A script in the page head sets
 (`rtstreamviewer.theme`: system, light or dark; system follows
 `prefers-color-scheme`), and `viewer.js` sets it again when the choice or
 the system preference changes. The canvases take their colours from
-`--trace-colors`, `--plot-grid`, `--plot-frame`, `--plot-text` and
-`--plot-muted` (`Plot.readColors`, with built-in light defaults for pages
+`--trace-colors`, `--plot-grid`, `--plot-frame`, `--plot-text`,
+`--plot-muted` and `--plot-overlap` (`Plot.readColors`, with built-in light defaults for pages
 that set none, `--plot-trace` standing in for a missing `--trace-colors`),
 and `Plot.setColors` redraws everything after a change.
 

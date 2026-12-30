@@ -8,6 +8,9 @@
 // is drawn.  Level 0 is sized for the largest screen (see columnMs); levels
 // 1..LEVELS-1 each merge two columns of the level below.
 //
+// Samples covering times already held (an overlap) are kept apart, in
+// layers of their own: see TraceData.append.
+//
 // This file is part of rtstreamviewer.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,6 +30,97 @@
 import { FilterRun, filterApplies, sameRate, settleMs } from "./filter.js";
 
 export const LEVELS = 7; // level 0 and six merged levels, up to 64 columns
+
+export const MAX_OVERLAPS = 3; // the most layers of overlapping samples kept
+
+/// The time of a chunk's last sample
+const endOf = (c) => c.startMs + (c.samples.length - 1) * (1000 / c.rate);
+
+/// Index in chunks (by startMs, not overlapping) at which one starting at t goes
+function insertIndex(chunks, t) {
+  if (!chunks.length || chunks[chunks.length - 1].startMs <= t) return chunks.length;
+  let lo = 0;
+  let hi = chunks.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (chunks[mid].startMs <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/// Cut a record at the chunks held (by startMs, not overlapping):
+/// [{from, to, covered}], sample ranges in order, covered being those at
+/// times the chunks hold.  A sample within half an interval of a chunk is
+/// covered, as is one between two chunks that join.
+export function coveredPieces(chunks, startMs, rate, samples) {
+  const dt = 1000 / rate;
+  const n = samples.length;
+  const out = [];
+  const add = (from, to, covered) => {
+    const last = out[out.length - 1];
+    if (last && last.covered === covered) last.to = to;
+    else out.push({ from, to, covered });
+  };
+  let i = 0; // the first sample not yet placed
+  const endMs = startMs + (n - 1) * dt;
+  let k = Math.max(0, insertIndex(chunks, startMs) - 1);
+  for (; i < n && k < chunks.length && chunks[k].startMs <= endMs + dt / 2; k++) {
+    const c = chunks[k];
+    const a = Math.min(n, Math.max(i, Math.floor((c.startMs - startMs) / dt - 0.5) + 1));
+    let b = Math.min(n, Math.max(a, Math.floor((endOf(c) - startMs) / dt + 0.5) + 1));
+    const next = chunks[k + 1];
+    if (next && next.startMs - endOf(c) <= 1500 / c.rate) {
+      b = Math.min(n, Math.max(b, Math.floor((next.startMs - startMs) / dt - 0.5) + 1));
+    }
+    if (b <= a) continue;
+    if (a > i) add(i, a, false);
+    add(a, b, true);
+    i = b;
+  }
+  if (i < n) add(i, n, false);
+  return out;
+}
+
+/// Whether the chunks hold these very samples: the same values at the same times
+export function holdsSame(chunks, startMs, rate, samples) {
+  const dt = 1000 / rate;
+  let k = Math.max(0, insertIndex(chunks, startMs + dt / 2) - 1);
+  for (let i = 0; i < samples.length; k++) {
+    const c = chunks[k];
+    if (!c || !sameRate(c.rate, rate)) return false;
+    const at = (startMs + i * dt - c.startMs) / dt;
+    const m = Math.round(at);
+    if (m < 0 || Math.abs(at - m) > 0.05) return false;
+    if (m >= c.samples.length && i) return false;
+    const n = Math.min(samples.length - i, c.samples.length - m);
+    for (let j = 0; j < n; j++) if (c.samples[m + j] !== samples[i + j]) return false;
+    i += Math.max(0, n);
+  }
+  return true;
+}
+
+/// The filter's state just before a sample at t, going on over the samples
+/// of `chunks`: {startMs, rate, samples, from, z}, `from` and `z` being the
+/// state (or null) before and after each.  Null where they don't lead up to t.
+export function stateBefore(chunks, filter, t, rate) {
+  const dt = 1000 / rate;
+  const c = chunks[insertIndex(chunks, t - dt / 2) - 1];
+  if (!c?.z || !sameRate(c.rate, rate)) return null;
+  const m = Math.ceil((t - c.startMs) / dt - 0.5);
+  let st = null;
+  if (m >= c.samples.length) {
+    if (Math.abs(t - (endOf(c) + dt)) > dt / 2) return null; // a gap
+    st = { ...c.z };
+  } else if (m > 0) {
+    const run = new FilterRun(filter);
+    if (c.from) run.setState(c.from);
+    run.run(c.startMs, c.rate, c.samples, 0, m);
+    st = run.state();
+  }
+  if (st) st.nextMs = t;
+  return st;
+}
 
 /// The level-0 column duration for a window drawn at up to `pixels` device
 /// pixels: the largest power-of-two fraction (or multiple) of a second that
@@ -83,12 +177,21 @@ export class Level {
 /// filtered samples; `samples` stays as recorded.  A chunk where the filter
 /// starts again (`fresh`: the stream's first, after a gap or a new rate)
 /// rings for a while; `transients` says where.
+///
+/// `overlap` holds samples covering times already held, as a TraceData of its
+/// own, whose `overlap` holds those covering its times in turn: the layers.
+/// Everything else here is of the first samples held alone.
 export class TraceData {
   /// keepMs: how much time to hold (1.5 x the window); colMs: from columnMs;
   /// filter: from parseFilter, or null
-  constructor(keepMs, colMs, filter = null) {
+  /// under, for a layer: the TraceData whose times it covers, and its depth
+  constructor(keepMs, colMs, filter = null, under = null, depth = 0) {
     this.keepMs = keepMs;
-    this.chunks = []; // {startMs, rate, samples, endMs, out, z, fresh}, by startMs
+    this.under = under;
+    this.depth = depth;
+    this.overlap = null;
+    this.added = []; // what the last append held that was not held before: [{startMs, rate, samples}]
+    this.chunks = []; // {startMs, rate, samples, endMs, out, from, z, fresh}, by startMs
     this.rate = 0; // of the latest chunk
     this.latestMs = -Infinity; // end of the latest sample
     this.filter = filter;
@@ -103,11 +206,20 @@ export class TraceData {
     return !!this.filter && this.rate > 0 && !filterApplies(this.filter, this.rate);
   }
 
+  /// The layers of overlapping samples, the earliest received first
+  overlaps() {
+    const out = [];
+    for (let o = this.overlap; o; o = o.overlap) out.push(o);
+    return out;
+  }
+
   /// Filter the samples held anew (null: none), and rebuild the envelope
   setFilter(filter) {
-    this.filter = filter;
-    this.trimmedZone = null;
-    for (let i = 0; i < this.chunks.length; i++) this.filterChunk(i);
+    for (const d of [this, ...this.overlaps()]) {
+      d.filter = filter;
+      d.trimmedZone = null;
+      for (let i = 0; i < d.chunks.length; i++) d.filterChunk(i);
+    }
     this.rebuild(this.colMs);
   }
 
@@ -118,12 +230,15 @@ export class TraceData {
     return Math.abs(b.startMs - (a.endMs + dt)) <= dt / 2;
   }
 
-  /// Filter chunk i, going on from the chunk before when it joins it
+  /// Filter chunk i, going on from the chunk before when it joins it.  In a
+  /// layer, one that joins none goes on from the samples underneath, so that
+  /// the same samples come out the same and only a difference shows.
   filterChunk(i) {
     const c = this.chunks[i];
     this.zones = null;
     if (!this.filter) {
       c.out = null;
+      c.from = null;
       c.z = null;
       c.fresh = false;
       return;
@@ -132,10 +247,11 @@ export class TraceData {
     const prev = this.chunks[i - 1];
     // the run compares with the rate it was designed at, not the last chunk's
     const goesOn = !!prev?.z && TraceData.joined(prev, c) && sameRate(c.rate, prev.z.rate);
-    if (goesOn) run.setState(prev.z);
+    c.from = goesOn ? prev.z : this.under && stateBefore(this.under.chunks, this.filter, c.startMs, c.rate);
+    if (c.from) run.setState(c.from);
     c.out = run.run(c.startMs, c.rate, c.samples);
     c.z = run.state();
-    c.fresh = !goesOn;
+    c.fresh = !c.from;
   }
 
   /// Where the filter rings after starting again: [[t0, t1], ...] in time
@@ -168,45 +284,61 @@ export class TraceData {
   rebuild(colMs) {
     this.build(colMs);
     for (const c of this.chunks) this.envelopeAdd(c);
+    this.overlap?.rebuild(colMs);
   }
 
   /// Hold another span of time (a Time range change): drop what is now too
   /// old, and rebuild the envelope at `colMs` with rings sized to keepMs
   setKeep(keepMs, colMs) {
-    this.keepMs = keepMs;
+    for (const d of [this, ...this.overlaps()]) d.keepMs = keepMs;
     this.trim();
     this.rebuild(colMs);
   }
 
-  /// Add a record's samples.  Samples already held (a record sent again
-  /// after a reconnect, or overlapping records) are skipped.  With a filter,
-  /// a record joining samples held after it (history filling in before live
-  /// data) changes their filtered values: they are filtered again and the
-  /// whole envelope rebuilt, and append returns true.
+  /// Add a record's samples: those at times not held yet here, those that
+  /// overlap samples held (a clock step, another source of the stream, or a
+  /// record sent again) in the layer over them, `overlap`.  A layer skips what
+  /// it already holds with the same values, so records sent again and again
+  /// are kept once.  With a filter, a record joining samples held after it
+  /// (history filling in before live data) changes their filtered values:
+  /// they are filtered again and the whole envelope rebuilt, and append
+  /// returns true.  `added` then has the samples at times not held before.
   append(startMs, rate, samples) {
+    this.added = [];
     if (!(rate > 0) || !samples.length) return false;
+    const rebuilt = this.place(startMs, rate, samples);
+    if (rebuilt) this.rebuild(this.colMs);
+    if (!this.under) this.trim();
+    return rebuilt;
+  }
+
+  /// append, without trimming or rebuilding: whether to rebuild
+  place(startMs, rate, samples) {
     const dt = 1000 / rate;
-    let chunk = { startMs, rate, samples, endMs: startMs + (samples.length - 1) * dt };
+    const pieces = coveredPieces(this.chunks, startMs, rate, samples);
+    let rebuilt = false;
+    for (const p of pieces) {
+      if (p.covered) continue;
+      const piece = { startMs: startMs + p.from * dt, rate, samples: samples.subarray(p.from, p.to) };
+      if (!this.under) this.added.push(piece);
+      if (this.insert(piece.startMs, rate, piece.samples)) rebuilt = true;
+    }
+    for (const p of pieces) {
+      if (!p.covered || this.depth >= MAX_OVERLAPS) continue;
+      const t = startMs + p.from * dt;
+      const y = samples.subarray(p.from, p.to);
+      if (this.under && holdsSame(this.chunks, t, rate, y)) continue;
+      this.overlap ||= new TraceData(this.keepMs, this.colMs, this.filter, this.under || this, this.depth + 1);
+      if (this.overlap.place(t, rate, y)) rebuilt = true;
+    }
+    return rebuilt;
+  }
+
+  /// Hold samples at times not held yet.  True when samples held after them
+  /// were filtered again: the envelope is to be rebuilt
+  insert(startMs, rate, samples) {
+    const chunk = { startMs, rate, samples, endMs: startMs + (samples.length - 1) * (1000 / rate) };
     const at = this.insertAt(startMs);
-    const prev = this.chunks[at - 1];
-    if (prev && prev.endMs >= chunk.startMs - dt / 2) {
-      // skip the samples prev already covers
-      const skip = Math.floor((prev.endMs - chunk.startMs) / dt + 0.5) + 1;
-      if (skip >= samples.length) return false;
-      chunk = {
-        startMs: startMs + skip * dt,
-        rate,
-        samples: samples.subarray(skip),
-        endMs: chunk.endMs,
-      };
-    }
-    const next = this.chunks[at];
-    if (next && next.startMs <= chunk.endMs + dt / 2) {
-      const keep = Math.floor((next.startMs - chunk.startMs) / dt - 0.5) + 1;
-      if (keep <= 0) return false;
-      chunk.samples = chunk.samples.subarray(0, keep);
-      chunk.endMs = chunk.startMs + (keep - 1) * dt;
-    }
     this.chunks.splice(at, 0, chunk);
     if (chunk.endMs > this.latestMs) {
       this.latestMs = chunk.endMs;
@@ -220,30 +352,31 @@ export class TraceData {
         this.filterChunk(i);
         rebuilt = true;
       }
+      // and the layers over them, which go on from them
+      if (rebuilt && !this.under) {
+        for (const o of this.overlaps()) {
+          for (let i = 0; i < o.chunks.length; i++) if (o.chunks[i].endMs >= startMs) o.filterChunk(i);
+        }
+      }
     }
     if (!rebuilt) this.envelopeAdd(chunk);
-    this.trim();
-    if (rebuilt) this.rebuild(this.colMs);
     return rebuilt;
   }
 
   /// Index at which a chunk starting at t goes
   insertAt(t) {
-    const c = this.chunks;
-    if (!c.length || c[c.length - 1].startMs <= t) return c.length;
-    let lo = 0;
-    let hi = c.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (c[mid].startMs <= t) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
+    return insertIndex(this.chunks, t);
   }
 
-  /// Drop chunks wholly older than keepMs before the latest data
-  trim() {
-    const before = this.latestMs - this.keepMs;
+  /// Drop chunks wholly older than keepMs before the latest data, a layer's
+  /// with those of the samples underneath
+  trim(latestMs = this.latestMs) {
+    if (this.overlap) {
+      this.overlap.trim(latestMs);
+      if (!this.overlap.chunks.length) this.overlap = this.overlap.overlap;
+      for (let o = this.overlap, d = this.depth + 1; o; o = o.overlap) o.depth = d++;
+    }
+    const before = latestMs - this.keepMs;
     let n = 0;
     while (n < this.chunks.length && this.chunks[n].endMs < before) n++;
     if (!n) return;

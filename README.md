@@ -127,6 +127,9 @@ theme and one for the dark. To change one or add another:
 }
 ```
 
+Data overlapping what a stream already sent is drawn in `--plot-overlap`, which should differ
+from every palette's colours.
+
 A palette's name is letters, digits, `-` and `_`; the settings show it capitalised. To
 make a site palette the default without listing it first, set `colors` in
 `defaults.toml`.
@@ -303,6 +306,18 @@ The settings change at once, without reconnecting.
   connection.
 - **Reset viewer to defaults**, at the bottom, forgets the changes this tab kept and starts again
   from the [defaults](#defaults).
+
+### Overlapping data
+
+When a stream sends data for times it has already sent, the first data received is drawn as
+usual and the later data over it in magenta, on the traces and in a closer look. Bright
+magenta is later data that differs; where the two agree the colours blend. Hovering
+gives both values. Causes include a datalogger's clock stepping back, two sources feeding
+one stream, and records sent twice.
+
+The viewer also reads some data again itself, after a lost connection or for a longer
+**Time range**, and that is coloured too: a longer Time range can colour all the data shown
+before. Spectrograms and helicorders show the first data only.
 
 ### Spectrograms
 
