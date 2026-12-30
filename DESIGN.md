@@ -71,6 +71,8 @@ when that server also serves the page, and without an allow-list it is an open p
   load is left out. SVG rather than ringserver-nt's `favicon.ico`: ringserver-nt
   builds the viewer's files in as text.
 - `test/`: Node tests (`node --test test/`), outside `www/`, not served.
+  GitHub runs them on pushes to `main` and `develop`, on pull requests, and before
+  publishing the page.
 
 ringserver-nt embeds a copy of `www/` (the page and the `lib/` modules)
 (`VIEWER_FILES` in its `src/http.rs`); a new module must be added there too
